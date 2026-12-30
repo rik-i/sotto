@@ -138,6 +138,8 @@ async function refresh() {
   document.getElementById("label-append-space").textContent = c["settings.append_space"];
   document.getElementById("label-sound-feedback").textContent = c["settings.sound_feedback"];
   document.getElementById("label-overlay-enabled").textContent = c["settings.overlay_enabled"];
+  document.getElementById("label-autostart").textContent = c["settings.autostart"];
+  document.getElementById("btn-open-logs").textContent = c["settings.open_logs"];
   document.getElementById("label-replacements").textContent = c["settings.replacements"];
   document.getElementById("btn-add-replacement").textContent = c["settings.add_replacement"];
   document.getElementById("btn-save").textContent = c["settings.save"];
@@ -157,6 +159,7 @@ async function refresh() {
   document.getElementById("append-space").checked = view.append_space;
   document.getElementById("sound-feedback").checked = view.sound_feedback;
   document.getElementById("overlay-enabled").checked = view.overlay_enabled;
+  document.getElementById("autostart").checked = view.autostart;
 
   const list = document.getElementById("replacements");
   list.replaceChildren();
@@ -174,6 +177,10 @@ async function refresh() {
   }
   updateCaptureUi();
 }
+
+document.getElementById("btn-open-logs").addEventListener("click", () => {
+  invoke("open_logs_folder").catch(console.error);
+});
 
 document.getElementById("btn-capture-ptt").addEventListener("click", async () => {
   capturing = "push_to_talk";
@@ -207,6 +214,7 @@ document.getElementById("btn-save").addEventListener("click", async () => {
       append_space: document.getElementById("append-space").checked,
       sound_feedback: document.getElementById("sound-feedback").checked,
       overlay_enabled: document.getElementById("overlay-enabled").checked,
+      autostart: document.getElementById("autostart").checked,
       input_device: document.getElementById("input-device").value || null,
       replacements,
     },

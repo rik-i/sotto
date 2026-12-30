@@ -581,21 +581,20 @@ fn set_recording(app: &AppHandle, mode: RecordingMode, global_escape: bool) {
 
 fn set_phase(app: &AppHandle, status: StatusState) {
     update_shell(app, |shell| {
+        let from = shell.status;
         shell.status = status;
         if status != StatusState::Recording {
             shell.recording_mode = None;
         }
+        crate::shell_report::log_status_change(from, status);
     });
     emit_refresh(app);
 }
 
 fn show_error(app: &AppHandle, message: String) {
-    show_status(app);
-    update_shell(app, |shell| {
-        shell.status = StatusState::Error;
-        shell.error = Some(message);
-    });
-    emit_refresh(app);
+    crate::shell_report::enter_error(app, message, false);
+    #[cfg(target_os = "macos")]
+    sync_tray_from_app(app);
 }
 
 fn update_shell(app: &AppHandle, update: impl FnOnce(&mut ShellState)) {

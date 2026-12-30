@@ -37,6 +37,7 @@ pub(crate) struct SettingsEditorView {
     append_space: bool,
     sound_feedback: bool,
     overlay_enabled: bool,
+    autostart: bool,
     replacements: Vec<ReplacementRow>,
     push_to_talk_shortcut: String,
     toggle_shortcut: String,
@@ -59,6 +60,7 @@ pub(crate) struct SettingsPatch {
     append_space: bool,
     sound_feedback: bool,
     overlay_enabled: bool,
+    autostart: bool,
     replacements: Vec<ReplacementRow>,
     input_device: Option<String>,
 }
@@ -88,6 +90,7 @@ pub(crate) fn save_settings(
     current.append_space = patch.append_space;
     current.sound_feedback = patch.sound_feedback;
     current.overlay_enabled = patch.overlay_enabled;
+    current.autostart = patch.autostart;
     current.input_device = patch.input_device.filter(|id| !id.is_empty());
     current.replacements = patch
         .replacements
@@ -99,6 +102,9 @@ pub(crate) fn save_settings(
         .collect();
     let store = SettingsStore::for_app().ok_or_else(|| "settings path unavailable".to_owned())?;
     store.save(&current).map_err(|e| e.to_string())?;
+    if let Err(err) = crate::autostart::sync_autostart(&app, current.autostart) {
+        log::warn!("autostart: {err}");
+    }
     {
         let mut shell = shell.lock().expect("shell");
         shell.ui_language = current.ui_language;
@@ -134,6 +140,7 @@ fn build_editor(shell: &ShellState, settings: &Settings, message: Option<String>
         append_space: settings.append_space,
         sound_feedback: settings.sound_feedback,
         overlay_enabled: settings.overlay_enabled,
+        autostart: settings.autostart,
         replacements: settings
             .replacements
             .iter()

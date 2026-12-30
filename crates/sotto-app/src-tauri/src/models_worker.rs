@@ -6,7 +6,7 @@ use sotto_core::paths;
 use sotto_core::recognition::Recognizer;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::{show_status, ShellState, StatusState, STATUS_WINDOW};
+use crate::{launch, show_status, shell_report, ShellState, StatusState, STATUS_WINDOW};
 
 static DICTATION_STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -101,12 +101,11 @@ fn finish_sync(app: &AppHandle, result: Result<Recognizer, ModelSyncError>) {
                 #[cfg(target_os = "macos")]
                 crate::dictation::start(app);
             }
+            run_cold_start_commands(app);
         }
         Err(err) => {
-            show_status(app);
+            shell_report::enter_error(app, err.to_string(), true);
             set_shell(app, |shell| {
-                shell.status = StatusState::Error;
-                shell.error = Some(err.to_string());
                 shell.show_retry = true;
                 shell.partial.clear();
             });
@@ -151,10 +150,26 @@ fn format_bytes(n: u64) -> String {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn run_cold_start_commands(app: &AppHandle) {
+    let flags = app.state::<launch::ColdStartFlags>();
+    if flags.take_pending_toggle() {
+        app.state::<crate::hotkey_hub::HotkeyHub>()
+            .send(crate::hotkey_hub::HotkeyHubMsg::TrayToggle);
+    } else if flags.take_pending_paste_last() {
+        let _ = crate::paste_last::paste_last_transcript(app);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn run_cold_start_commands(_app: &AppHandle) {}
+
 fn set_shell(app: &AppHandle, update: impl FnOnce(&mut ShellState)) {
     let state = app.state::<Mutex<ShellState>>();
     let mut shell = state.lock().expect("shell state");
+    let from = shell.status;
     update(&mut shell);
+    shell_report::log_status_change(from, shell.status);
 }
 
 fn emit_refresh(app: &AppHandle) {

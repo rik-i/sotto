@@ -7,7 +7,7 @@ use sotto_core::strings;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::hotkey_hub::{probe_combo_registration, DictationActivity, HotkeyHub, HotkeyHubMsg};
-use crate::{refresh_all_windows, show_status, ShellState, StatusState, SETTINGS_WINDOW};
+use crate::{refresh_all_windows, ShellState, SETTINGS_WINDOW};
 
 #[derive(Clone, Copy, Debug, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -140,19 +140,11 @@ pub(crate) fn finish_shortcut_capture(
 
 fn capture_fail(
     app: &AppHandle,
-    shell: &State<'_, Mutex<ShellState>>,
+    _shell: &State<'_, Mutex<ShellState>>,
     hub: &HotkeyHub,
     message: &str,
 ) -> String {
     hub.resume_after_capture();
-    show_status(app);
-    {
-        let mut s = shell.lock().expect("shell");
-        s.status = StatusState::Error;
-        s.error = Some(message.to_owned());
-    }
-    if let Some(window) = app.get_webview_window(crate::STATUS_WINDOW) {
-        let _ = window.emit("status-refresh", ());
-    }
+    crate::shell_report::enter_error(app, message.to_owned(), true);
     message.to_owned()
 }

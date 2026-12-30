@@ -7,6 +7,7 @@ use tauri::{
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent,
 };
+use tauri_plugin_notification::NotificationExt;
 
 use sotto_core::hotkey::RecordingMode;
 use sotto_core::instance::{InstanceCommand, InstanceServer};
@@ -15,8 +16,13 @@ use sotto_core::paths;
 use sotto_core::settings::{Settings, SettingsStore, UiLanguage};
 use sotto_core::strings::{self, text};
 
+mod autostart;
+pub mod launch;
+mod logging;
 mod models_worker;
+mod notify;
 mod settings_window;
+mod shell_report;
 #[cfg(target_os = "macos")]
 mod hotkey_hub;
 #[cfg(target_os = "macos")]
@@ -278,9 +284,31 @@ fn retry_models(app: AppHandle) {
     models_worker::retry_model_sync(app);
 }
 
+fn dispatch_instance_command(app: &AppHandle, command: InstanceCommand) {
+    match command {
+        InstanceCommand::ShowStatus => show_status(app),
+        #[cfg(target_os = "macos")]
+        InstanceCommand::Toggle => app
+            .state::<crate::hotkey_hub::HotkeyHub>()
+            .send(crate::hotkey_hub::HotkeyHubMsg::TrayToggle),
+        #[cfg(target_os = "macos")]
+        InstanceCommand::Cancel => app
+            .state::<crate::hotkey_hub::HotkeyHub>()
+            .send(crate::hotkey_hub::HotkeyHubMsg::TrayCancel),
+        #[cfg(target_os = "macos")]
+        InstanceCommand::PasteLast => {
+            let _ = crate::paste_last::paste_last_transcript(app);
+        }
+        #[cfg(not(target_os = "macos"))]
+        InstanceCommand::Toggle | InstanceCommand::Cancel | InstanceCommand::PasteLast => {
+            log::debug!("instance command {command} ignored on this platform");
+        }
+    }
+}
+
 struct Quitting(pub AtomicBool);
 
-pub fn run(instance: InstanceServer) {
+pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
     ensure_app_dirs();
 
     let settings = SettingsStore::for_app()
@@ -288,19 +316,17 @@ pub fn run(instance: InstanceServer) {
         .unwrap_or_default();
     let first_launch = is_first_launch();
     let shell = ShellState::from_settings(&settings);
+    let cold_flags = launch::ColdStartFlags::from_options(&options);
 
     let instance = Arc::new(Mutex::new(instance));
 
-    let builder = tauri::Builder::default()
-        .plugin(
-            tauri_plugin_log::Builder::default()
-                .level(if cfg!(debug_assertions) {
-                    log::LevelFilter::Debug
-                } else {
-                    log::LevelFilter::Info
-                })
-                .build(),
-        )
+    let mut builder = tauri::Builder::default()
+        .plugin(logging::file_plugin_builder().build())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init());
+    builder = autostart::install_autostart_plugin(builder);
+
+    let builder = builder
         .manage(Mutex::new(shell))
         .manage(models_worker::RecognizerSlot(Mutex::new(None)))
         .manage(models_worker::ModelBootstrap::new())
@@ -309,7 +335,8 @@ pub fn run(instance: InstanceServer) {
         .manage(DictationCancel(std::sync::Mutex::new(None)))
         .manage(crate::hotkey_hub::HotkeyHub::new())
         .manage(crate::shortcut_capture::ShortcutCapture(std::sync::Mutex::new(None)))
-        .manage(tray_state::LastTranscript(std::sync::Mutex::new(None)));
+        .manage(tray_state::LastTranscript(std::sync::Mutex::new(None)))
+        .manage(cold_flags);
 
     #[cfg(target_os = "macos")]
     let builder = builder.manage(crate::audio_devices::LevelMeterSlot(std::sync::Mutex::new(None)));
@@ -328,7 +355,8 @@ pub fn run(instance: InstanceServer) {
             settings_window::start_input_level_meter,
             settings_window::stop_input_level_meter,
             retry_models,
-            quit_app
+            quit_app,
+            logging::open_logs_folder
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
@@ -358,13 +386,21 @@ pub fn run(instance: InstanceServer) {
                 let _ = window.set_focusable(false);
             }
 
-            let show_on_start = first_launch || !tray_available;
+            autostart::sync_autostart_from_settings(app.handle());
+
+            let show_on_start = !options.autostart && (first_launch || !tray_available);
+            if first_launch {
+                notify::request_permission(app.handle());
+                mark_first_launch_done();
+            }
             if show_on_start {
                 show_status(app.handle());
-                if first_launch {
-                    mark_first_launch_done();
-                }
             }
+
+            let click_app = app.handle().clone();
+            let _ = app.handle().notification().on_action(move |_action| {
+                show_status(&click_app);
+            });
 
             let app_handle = app.handle().clone();
             let server = Arc::clone(&instance);
@@ -380,12 +416,7 @@ pub fn run(instance: InstanceServer) {
                         let runner = app_handle.clone();
                         let target = app_handle.clone();
                         let _ = runner.run_on_main_thread(move || {
-                            match command {
-                                InstanceCommand::ShowStatus => show_status(&target),
-                                other => {
-                                    log::debug!("ignored instance command {other} (not wired yet)");
-                                }
-                            }
+                            dispatch_instance_command(&target, command);
                         });
                     }
                 })
