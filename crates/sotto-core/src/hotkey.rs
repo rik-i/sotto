@@ -168,6 +168,14 @@ mod tests {
     }
 
     #[test]
+    fn ptt_ignored_during_toggle_recording() {
+        let mut s = HotkeyState::idle();
+        let _ = s.handle(HotkeyEvent::TogglePress);
+        assert_eq!(s.handle(HotkeyEvent::PushToTalkPress), HotkeyAction::Ignore);
+        assert_eq!(s.handle(HotkeyEvent::PushToTalkRelease), HotkeyAction::Ignore);
+    }
+
+    #[test]
     fn shortcuts_ignored_while_transcribing_or_pasting() {
         let mut s = HotkeyState::idle();
         let _ = s.handle(HotkeyEvent::PushToTalkPress);

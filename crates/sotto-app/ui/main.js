@@ -24,6 +24,15 @@ async function refresh() {
     retryBtn.hidden = true;
   }
 
+  const noticeEl = document.getElementById("notice-text");
+  if (view.notice) {
+    noticeEl.hidden = false;
+    noticeEl.textContent = view.notice;
+  } else {
+    noticeEl.hidden = true;
+    noticeEl.textContent = "";
+  }
+
   const errorEl = document.getElementById("error-text");
   if (view.error) {
     errorEl.hidden = false;
@@ -39,7 +48,7 @@ document.getElementById("btn-retry").addEventListener("click", () => {
 });
 
 document.getElementById("btn-settings").addEventListener("click", () => {
-  invoke("open_settings_placeholder");
+  invoke("open_settings");
 });
 
 document.getElementById("btn-quit").addEventListener("click", () => {

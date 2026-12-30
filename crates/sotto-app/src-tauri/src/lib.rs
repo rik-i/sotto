@@ -9,6 +9,7 @@ use tauri::{
     AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent,
 };
 
+use sotto_core::hotkey::RecordingMode;
 use sotto_core::instance::{InstanceCommand, InstanceServer};
 use sotto_core::language::{Language, LanguageMode};
 use sotto_core::paths;
@@ -16,12 +17,14 @@ use sotto_core::settings::{Settings, SettingsStore, UiLanguage};
 use sotto_core::strings::{self, text};
 
 mod models_worker;
+mod settings_window;
 #[cfg(target_os = "macos")]
 mod dictation;
 #[cfg(target_os = "macos")]
 mod macos;
 
 pub(crate) const STATUS_WINDOW: &str = "status";
+pub(crate) const SETTINGS_WINDOW: &str = "settings";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -56,12 +59,16 @@ pub(crate) struct ShellState {
     ui_language: UiLanguage,
     recognition_language: LanguageMode,
     status: StatusState,
+    recording_mode: Option<RecordingMode>,
     partial: String,
     error: Option<String>,
+    notice: Option<String>,
     show_retry: bool,
     tray_available: bool,
     status_closable: bool,
 }
+
+pub(crate) struct DictationCancel(pub std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>);
 
 impl ShellState {
     fn from_settings(settings: &Settings) -> ShellState {
@@ -69,8 +76,10 @@ impl ShellState {
             ui_language: settings.ui_language,
             recognition_language: settings.language,
             status: StatusState::Loading,
+            recording_mode: None,
             partial: String::new(),
             error: None,
+            notice: None,
             show_retry: false,
             tray_available: true,
             status_closable: true,
@@ -86,8 +95,20 @@ struct StatusView {
     language_label: String,
     partial_display: String,
     error: Option<String>,
+    notice: Option<String>,
     show_retry: bool,
     status_closable: bool,
+}
+
+fn status_state_key(status: StatusState, recording_mode: Option<RecordingMode>) -> &'static str {
+    match status {
+        StatusState::Recording => match recording_mode {
+            Some(RecordingMode::PushToTalk) => "status.state.recording.ptt",
+            Some(RecordingMode::Toggle) => "status.state.recording.toggle",
+            None => "status.state.recording",
+        },
+        _ => status.key(),
+    }
 }
 
 fn language_label(lang: UiLanguage, mode: LanguageMode) -> String {
@@ -110,12 +131,22 @@ fn build_status_view(state: &ShellState) -> StatusView {
     StatusView {
         catalog: strings::catalog(lang),
         state: state.status,
-        state_key: state.status.key(),
+        state_key: status_state_key(state.status, state.recording_mode),
         language_label: language_label(lang, state.recognition_language),
         partial_display,
         error: state.error.clone(),
+        notice: state.notice.clone(),
         show_retry: state.show_retry,
         status_closable: state.status_closable,
+    }
+}
+
+pub(crate) fn refresh_all_windows(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(STATUS_WINDOW) {
+        let _ = window.emit("status-refresh", ());
+    }
+    if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
+        let _ = window.emit("settings-refresh", ());
     }
 }
 
@@ -155,7 +186,7 @@ pub(crate) fn show_status(app: &AppHandle) {
     show_status_without_focus(&window);
 }
 
-fn rebuild_tray(app: &AppHandle, ui_language: UiLanguage) -> tauri::Result<()> {
+pub(crate) fn rebuild_tray(app: &AppHandle, ui_language: UiLanguage) -> tauri::Result<()> {
     let show = MenuItem::with_id(
         app,
         "show_status",
@@ -197,9 +228,7 @@ fn rebuild_tray(app: &AppHandle, ui_language: UiLanguage) -> tauri::Result<()> {
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show_status" => show_status(app),
-            "settings" => {
-                log::info!("tray settings selected (window not implemented yet)");
-            }
+            "settings" => settings_window::open_settings(app),
             "quit" => request_quit(app),
             _ => {}
         })
@@ -229,8 +258,16 @@ fn get_status_view(shell: State<'_, Mutex<ShellState>>) -> StatusView {
 }
 
 #[tauri::command]
-fn open_settings_placeholder() {
-    log::info!("settings window is not implemented in this ticket");
+fn open_settings(app: AppHandle) {
+    settings_window::open_settings(&app);
+}
+
+#[tauri::command]
+fn cancel_recording_from_settings(app: AppHandle) {
+    let signals = app.state::<DictationCancel>();
+    if let Some(tx) = signals.0.lock().expect("cancel").clone() {
+        let _ = tx.send(());
+    }
 }
 
 #[tauri::command]
@@ -271,9 +308,13 @@ pub fn run(instance: InstanceServer) {
         .manage(models_worker::ModelBootstrap::new())
         .manage(Arc::clone(&instance))
         .manage(Quitting(AtomicBool::new(false)))
+        .manage(DictationCancel(std::sync::Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![
             get_status_view,
-            open_settings_placeholder,
+            open_settings,
+            settings_window::get_settings_editor,
+            settings_window::save_settings,
+            cancel_recording_from_settings,
             retry_models,
             quit_app
         ])

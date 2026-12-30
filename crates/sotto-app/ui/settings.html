@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sotto Settings</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="panel settings">
+      <header>
+        <h1 id="title"></h1>
+        <p id="saved-message" class="notice" hidden></p>
+      </header>
+
+      <label class="field">
+        <span id="label-language"></span>
+        <select id="language"></select>
+      </label>
+
+      <label class="field">
+        <span id="label-ui-language"></span>
+        <select id="ui-language"></select>
+      </label>
+
+      <label class="field checkbox">
+        <input type="checkbox" id="append-space" />
+        <span id="label-append-space"></span>
+      </label>
+
+      <section>
+        <h2 id="label-replacements" class="section-title"></h2>
+        <div id="replacements"></div>
+        <button type="button" id="btn-add-replacement" class="secondary"></button>
+      </section>
+
+      <footer class="actions">
+        <button type="button" id="btn-save"></button>
+      </footer>
+    </main>
+    <script type="module" src="settings.js"></script>
+  </body>
+</html>

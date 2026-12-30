@@ -12,12 +12,23 @@
       {
         "label": "status",
         "title": "Sotto Status",
+        "url": "index.html",
         "width": 380,
         "height": 360,
         "resizable": false,
         "visible": false,
         "focus": false,
         "skipTaskbar": true
+      },
+      {
+        "label": "settings",
+        "title": "Sotto Settings",
+        "url": "settings.html",
+        "width": 480,
+        "height": 560,
+        "resizable": true,
+        "visible": false,
+        "skipTaskbar": false
       }
     ],
     "security": {
