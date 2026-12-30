@@ -8,6 +8,9 @@ use std::path::PathBuf;
 /// Name of the app data directory on every platform.
 pub const APP_DIR_NAME: &str = "Sotto";
 
+/// Name of the settings file inside the app data directory.
+pub const SETTINGS_FILE: &str = "settings.json";
+
 /// The platform's per-user application data directory:
 ///
 /// - macOS: `~/Library/Application Support`
@@ -43,4 +46,9 @@ pub fn app_data_dir() -> Option<PathBuf> {
 /// The directory that holds the verified model files.
 pub fn models_dir() -> Option<PathBuf> {
     app_data_dir().map(|d| d.join("models"))
+}
+
+/// The settings file inside the app data directory.
+pub fn settings_path() -> Option<PathBuf> {
+    app_data_dir().map(|d| d.join(SETTINGS_FILE))
 }
