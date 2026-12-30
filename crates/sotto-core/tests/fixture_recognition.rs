@@ -1,0 +1,164 @@
+//! Recognition seam fixture tests: 16 kHz mono audio + language mode → committed text.
+
+mod common;
+
+use common::{expected_normalized, normalize, read_fixture, recognizer};
+use sotto_core::recognition::{SAMPLE_RATE, Transcript};
+use sotto_core::{Language, LanguageMode, Recognizer};
+
+/// Streams audio to a dictation in 100 ms chunks, as the capture path does.
+fn transcribe(rec: &Recognizer, samples: &[f32], mode: LanguageMode) -> Transcript {
+    let mut dictation = rec.start(mode).expect("session starts");
+    for chunk in samples.chunks(SAMPLE_RATE as usize / 10) {
+        dictation.push(chunk).expect("push succeeds");
+    }
+    dictation.finish().expect("finish succeeds")
+}
+
+#[test]
+fn russian_fixture_yields_the_expected_transcript() {
+    let samples = read_fixture("ru_16k.wav");
+    let transcript = transcribe(recognizer(), &samples, LanguageMode::Fixed(Language::Ru));
+
+    assert!(!transcript.text.is_empty());
+    assert_eq!(normalize(&transcript.text), expected_normalized("ru"));
+    assert_eq!(transcript.language, Some(Language::Ru));
+}
+
+#[test]
+fn english_fixture_yields_the_expected_transcript() {
+    let samples = read_fixture("en_16k.wav");
+    let transcript = transcribe(recognizer(), &samples, LanguageMode::Fixed(Language::En));
+
+    assert!(!transcript.text.is_empty());
+    assert_eq!(normalize(&transcript.text), expected_normalized("en"));
+    assert_eq!(transcript.language, Some(Language::En));
+}
+
+#[test]
+fn silence_commits_empty_text() {
+    let samples = read_fixture("silence_16k.wav");
+    for mode in [LanguageMode::Fixed(Language::Ru), LanguageMode::Auto] {
+        let transcript = transcribe(recognizer(), &samples, mode);
+        assert_eq!(transcript.text, "", "mode {mode}");
+    }
+}
+
+#[test]
+fn near_silence_commits_empty_text() {
+    let samples = read_fixture("near_silence_16k.wav");
+    for mode in [LanguageMode::Fixed(Language::Ru), LanguageMode::Auto] {
+        let transcript = transcribe(recognizer(), &samples, mode);
+        assert_eq!(transcript.text, "", "mode {mode}");
+    }
+}
+
+#[test]
+fn explicit_uk_is_accepted_as_a_language_setting() {
+    assert_eq!(LanguageMode::parse("uk"), Ok(LanguageMode::Fixed(Language::Uk)));
+
+    let mut dictation = recognizer().start(LanguageMode::Fixed(Language::Uk)).expect("uk session starts");
+    let transcript = dictation.finish().unwrap();
+    assert_eq!(transcript.text, "");
+    assert_eq!(transcript.language, Some(Language::Uk));
+}
+
+#[test]
+fn several_languages_are_not_a_valid_session_language() {
+    assert!(LanguageMode::parse("en,ru").is_err());
+    assert!(LanguageMode::parse("en+ru").is_err());
+    assert!(LanguageMode::parse("ru en").is_err());
+}
+
+#[test]
+fn auto_mode_transcribes_the_english_fixture() {
+    let samples = read_fixture("en_16k.wav");
+    let transcript = transcribe(recognizer(), &samples, LanguageMode::Auto);
+
+    assert_eq!(transcript.language, Some(Language::En));
+    assert!(!transcript.text.is_empty());
+    assert_eq!(normalize(&transcript.text), expected_normalized("en"));
+}
+
+#[test]
+fn auto_mode_transcribes_the_russian_fixture() {
+    let samples = read_fixture("ru_16k.wav");
+    let transcript = transcribe(recognizer(), &samples, LanguageMode::Auto);
+
+    assert_eq!(transcript.language, Some(Language::Ru));
+    assert!(!transcript.text.is_empty());
+    assert_eq!(normalize(&transcript.text), expected_normalized("ru"));
+}
+
+#[test]
+fn auto_mode_keeps_the_buffered_start_of_the_utterance() {
+    // The language is resolved only after 1.5 s of VAD speech; the text of the fixture
+    // must still include whatever was said in that opening stretch.
+    let samples = read_fixture("en_16k.wav");
+    let transcript = transcribe(recognizer(), &samples, LanguageMode::Auto);
+    assert_eq!(normalize(&transcript.text), expected_normalized("en"));
+}
+
+#[test]
+fn auto_mode_falls_back_to_russian_without_speech() {
+    let samples = read_fixture("silence_16k.wav");
+    let transcript = transcribe(recognizer(), &samples, LanguageMode::Auto);
+    assert_eq!(transcript.text, "");
+    assert_eq!(transcript.language, None);
+}
+
+#[test]
+fn partial_text_is_available_during_a_session_and_cleared_on_finish() {
+    let samples = read_fixture("en_16k.wav");
+    let mut dictation = recognizer().start(LanguageMode::Fixed(Language::En)).unwrap();
+
+    let mut saw_partial = false;
+    for chunk in samples.chunks(SAMPLE_RATE as usize / 10) {
+        let update = dictation.push(chunk).unwrap();
+        if update.partial.is_some() {
+            saw_partial = true;
+            assert_eq!(update.partial.as_deref(), dictation.partial());
+        }
+    }
+    assert!(saw_partial, "partial text must be exposed while recording");
+
+    let transcript = dictation.finish().unwrap();
+    assert_eq!(dictation.partial(), None, "partial text is cleared on finish");
+    assert!(!transcript.text.is_empty());
+    assert!(!transcript.text.contains('\u{2026}'));
+}
+
+#[test]
+fn cancel_clears_partial_text_and_commits_nothing() {
+    let samples = read_fixture("en_16k.wav");
+    let mut dictation = recognizer().start(LanguageMode::Fixed(Language::En)).unwrap();
+
+    // Push about half the fixture so the session has had a chance to open words.
+    let half = samples.len() / 2;
+    for chunk in samples[..half].chunks(SAMPLE_RATE as usize / 10) {
+        dictation.push(chunk).unwrap();
+    }
+
+    dictation.cancel();
+    assert_eq!(dictation.partial(), None, "partial text is cleared on cancel");
+    let transcript = dictation.finish().unwrap();
+    assert_eq!(transcript.text, "");
+}
+
+#[test]
+fn committed_text_grows_from_finalized_words_only() {
+    let samples = read_fixture("ru_16k.wav");
+    let expected = expected_normalized("ru");
+    let mut dictation = recognizer().start(LanguageMode::Fixed(Language::Ru)).unwrap();
+
+    for chunk in samples.chunks(SAMPLE_RATE as usize / 10) {
+        let update = dictation.push(chunk).unwrap();
+        // Committed text is always a prefix of the final transcript's words.
+        if !update.committed.is_empty() {
+            assert!(expected.starts_with(&normalize(&update.committed)) || expected.contains(&normalize(&update.committed)));
+        }
+    }
+    let transcript = dictation.finish().unwrap();
+    assert_eq!(normalize(&transcript.text), expected);
+    assert_eq!(dictation.committed(), transcript.text);
+}

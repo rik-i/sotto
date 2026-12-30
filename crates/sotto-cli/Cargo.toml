@@ -1,0 +1,11 @@
+[package]
+name = "sotto-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "sotto-dictate"
+path = "src/main.rs"
+
+[dependencies]
+sotto-core = { path = "../sotto-core" }

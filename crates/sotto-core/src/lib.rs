@@ -1,0 +1,13 @@
+//! Headless core of Sotto, a desktop dictation app on top of TinyASR.
+//!
+//! The modules here are free of UI and OS integration so they can be tested directly:
+//! language settings, the recognition seam (audio in, committed transcript out), a minimal
+//! WAV reader for fixtures and the dev CLI, and the app data directory layout.
+
+pub mod language;
+pub mod paths;
+pub mod recognition;
+pub mod wav;
+
+pub use language::{Language, LanguageError, LanguageMode, resolve_auto_language};
+pub use recognition::{Dictation, Recognizer, RecognitionError, Transcript, Update};
