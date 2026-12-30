@@ -10,6 +10,7 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use sotto_core::hotkey::{HotkeyAction, HotkeyEvent, HotkeyState, RecordingMode};
 use sotto_core::language::LanguageMode;
 use sotto_core::recognition::Recognizer;
+use sotto_core::postprocess::postprocess;
 use sotto_core::settings::SettingsStore;
 use sotto_core::shortcut::{Key, Modifier, ModifierPress, Shortcut};
 use tauri::{AppHandle, Emitter, Manager};
@@ -25,7 +26,10 @@ use crate::overlay::{
     hide_after_delay, hide_immediate, set_processing, show_recording, OverlayRuntime,
 };
 use crate::models_worker::RecognizerSlot;
+use crate::tray_state::LastTranscript;
 use crate::{show_status, DictationCancel, ShellState, StatusState, STATUS_WINDOW};
+#[cfg(target_os = "macos")]
+use crate::tray_menu::sync_tray_from_app;
 use sotto_core::strings::text;
 
 enum RtCommand {
@@ -160,6 +164,28 @@ fn orchestrator(
                         show_shortcut_error(&app, &err);
                     }
                     paused = false;
+                }
+                HotkeyHubMsg::TrayToggle => {
+                    let action = fsm.handle(HotkeyEvent::TogglePress);
+                    process_hotkey_action(
+                        &app,
+                        &hub,
+                        &mut fsm,
+                        &mut mic,
+                        &mut escape_capture,
+                        &rt_tx,
+                        &cancel_tx,
+                        &mut overlay_runtime,
+                        &overlay_partial,
+                        &mut overlay_language,
+                        overlay_audio_tx.clone(),
+                        action,
+                    );
+                }
+                HotkeyHubMsg::TrayCancel => {
+                    if mic.is_some() {
+                        let _ = cancel_tx.send(());
+                    }
                 }
                 HotkeyHubMsg::ApplyShortcuts {
                     push_to_talk,
@@ -435,11 +461,15 @@ fn finish_paste(
     overlay_runtime: &mut OverlayRuntime,
 ) {
     let settings = SettingsStore::for_app().map(|s| s.load()).unwrap_or_default();
+    let committed = postprocess(&raw_text, &settings);
+    if !committed.trim().is_empty() {
+        *app.state::<LastTranscript>().0.lock().expect("last") = Some(committed.clone());
+    }
     let settings_focused = app
         .webview_windows()
         .values()
         .any(|w| w.label() != STATUS_WINDOW && w.is_focused().unwrap_or(false));
-    let result = paste_transcript(&raw_text, &settings, settings_focused);
+    let result = paste_transcript(&committed, &settings, settings_focused);
     let error = match result {
         PasteResult::Nothing => None,
         PasteResult::Pasted => None,
@@ -577,4 +607,6 @@ fn emit_refresh(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(STATUS_WINDOW) {
         let _ = window.emit("status-refresh", ());
     }
+    #[cfg(target_os = "macos")]
+    sync_tray_from_app(app);
 }

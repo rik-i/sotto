@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{
-    menu::{Menu, MenuItem},
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent,
 };
@@ -26,6 +25,11 @@ mod shortcut_capture;
 mod audio_devices;
 #[cfg(target_os = "macos")]
 mod overlay;
+#[cfg(target_os = "macos")]
+mod paste_last;
+#[cfg(target_os = "macos")]
+mod tray_menu;
+mod tray_state;
 #[cfg(target_os = "macos")]
 mod dictation;
 #[cfg(target_os = "macos")]
@@ -119,7 +123,7 @@ fn status_state_key(status: StatusState, recording_mode: Option<RecordingMode>) 
     }
 }
 
-fn language_label(lang: UiLanguage, mode: LanguageMode) -> String {
+pub(crate) fn language_label(lang: UiLanguage, mode: LanguageMode) -> String {
     let key = match mode {
         LanguageMode::Auto => "language.auto",
         LanguageMode::Fixed(Language::Ru) => "language.ru",
@@ -195,32 +199,10 @@ pub(crate) fn show_status(app: &AppHandle) {
 }
 
 pub(crate) fn rebuild_tray(app: &AppHandle, ui_language: UiLanguage) -> tauri::Result<()> {
-    let show = MenuItem::with_id(
-        app,
-        "show_status",
-        text(ui_language, "tray.show_status"),
-        true,
-        None::<&str>,
-    )?;
-    let settings = MenuItem::with_id(
-        app,
-        "settings",
-        text(ui_language, "tray.settings"),
-        true,
-        None::<&str>,
-    )?;
-    let quit = MenuItem::with_id(
-        app,
-        "quit",
-        text(ui_language, "tray.quit"),
-        true,
-        None::<&str>,
-    )?;
-    let menu = Menu::with_items(app, &[&show, &settings, &quit])?;
-
-    if let Some(tray) = app.tray_by_id("main") {
-        tray.set_menu(Some(menu))?;
-        tray.set_tooltip(Some(text(ui_language, "app.name")))?;
+    let _ = ui_language;
+    if app.tray_by_id("main").is_some() {
+        #[cfg(target_os = "macos")]
+        tray_menu::sync_tray_from_app(app);
         return Ok(());
     }
 
@@ -228,17 +210,23 @@ pub(crate) fn rebuild_tray(app: &AppHandle, ui_language: UiLanguage) -> tauri::R
         .default_window_icon()
         .ok_or_else(|| tauri::Error::AssetNotFound("icon".into()))?
         .clone();
+    let ui = {
+        let shell = app.state::<Mutex<ShellState>>();
+        shell.lock().expect("shell").ui_language
+    };
 
     TrayIconBuilder::with_id("main")
         .icon(icon)
-        .tooltip(text(ui_language, "app.name"))
-        .menu(&menu)
+        .tooltip(text(ui, "app.name"))
         .show_menu_on_left_click(true)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "show_status" => show_status(app),
-            "settings" => settings_window::open_settings(app),
-            "quit" => request_quit(app),
-            _ => {}
+        .on_menu_event(|app, event| {
+            #[cfg(target_os = "macos")]
+            tray_menu::handle_tray_event(app, event.id().as_ref());
+            #[cfg(not(target_os = "macos"))]
+            match event.id().as_ref() {
+                "quit" => request_quit(app),
+                _ => {}
+            }
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
@@ -251,10 +239,12 @@ pub(crate) fn rebuild_tray(app: &AppHandle, ui_language: UiLanguage) -> tauri::R
             }
         })
         .build(app)?;
+    #[cfg(target_os = "macos")]
+    tray_menu::sync_tray_from_app(app);
     Ok(())
 }
 
-fn request_quit(app: &AppHandle) {
+pub(crate) fn request_quit(app: &AppHandle) {
     let quitting = app.state::<Quitting>();
     quitting.0.store(true, Ordering::SeqCst);
     app.exit(0);
@@ -318,7 +308,8 @@ pub fn run(instance: InstanceServer) {
         .manage(Quitting(AtomicBool::new(false)))
         .manage(DictationCancel(std::sync::Mutex::new(None)))
         .manage(crate::hotkey_hub::HotkeyHub::new())
-        .manage(crate::shortcut_capture::ShortcutCapture(std::sync::Mutex::new(None)));
+        .manage(crate::shortcut_capture::ShortcutCapture(std::sync::Mutex::new(None)))
+        .manage(tray_state::LastTranscript(std::sync::Mutex::new(None)));
 
     #[cfg(target_os = "macos")]
     let builder = builder.manage(crate::audio_devices::LevelMeterSlot(std::sync::Mutex::new(None)));

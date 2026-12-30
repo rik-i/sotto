@@ -8,6 +8,8 @@ pub(crate) enum HotkeyHubMsg {
     PauseRegistration,
     ResumeRegistration,
     ApplyShortcuts { push_to_talk: Shortcut, toggle: Shortcut },
+    TrayToggle,
+    TrayCancel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
