@@ -49,3 +49,17 @@ cargo run -p sotto-cli -- fixtures/ru_16k.wav --lang ru
 # fixture tests (needs the models directory above)
 cargo test
 ```
+
+## Roadmap
+
+Work is tracked on the **[sotto project board](https://github.com/users/rik-i/projects/1)** and as
+GitHub issues with the [`roadmap`](https://github.com/rik-i/sotto/issues?q=is%3Aissue+label%3Aroadmap)
+label. Ticket numbers match the implementation spec under `.scratch/dictation/` (not public in
+the repo; issues carry the acceptance checklists).
+
+| Status | Tickets | GitHub |
+|--------|---------|--------|
+| **Done** | 01–11 — recognition seam, settings, tray shell, models, macOS dictation loop, shortcuts, settings UI, mic picker, sound cues | [#13–#23](https://github.com/rik-i/sotto/issues?q=is%3Aissue+label%3Aroadmap+is%3Aclosed) |
+| **Open** | 12–23 — overlay, tray menu, notifications, autostart, logs, CLI, Windows, Linux/X11, Wayland, paste pipeline, UI i18n, replacements | [#1–#12](https://github.com/rik-i/sotto/issues?q=is%3Aissue+label%3Aroadmap+is%3Aopen) |
+
+Full product spec: `.scratch/dictation/spec.md` (local).
