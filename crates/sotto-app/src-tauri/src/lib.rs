@@ -16,6 +16,10 @@ use sotto_core::settings::{Settings, SettingsStore, UiLanguage};
 use sotto_core::strings::{self, text};
 
 mod models_worker;
+#[cfg(target_os = "macos")]
+mod dictation;
+#[cfg(target_os = "macos")]
+mod macos;
 
 pub(crate) const STATUS_WINDOW: &str = "status";
 

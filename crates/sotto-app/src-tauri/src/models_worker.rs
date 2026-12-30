@@ -8,6 +8,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{show_status, ShellState, StatusState, STATUS_WINDOW};
 
+static DICTATION_STARTED: AtomicBool = AtomicBool::new(false);
+
 pub struct RecognizerSlot(pub Mutex<Option<Arc<Recognizer>>>);
 
 pub struct ModelBootstrap {
@@ -95,6 +97,10 @@ fn finish_sync(app: &AppHandle, result: Result<Recognizer, ModelSyncError>) {
                 shell.show_retry = false;
                 shell.partial.clear();
             });
+            if !DICTATION_STARTED.swap(true, Ordering::SeqCst) {
+                #[cfg(target_os = "macos")]
+                crate::dictation::start(app);
+            }
         }
         Err(err) => {
             show_status(app);

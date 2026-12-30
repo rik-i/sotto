@@ -4,6 +4,8 @@ mod common;
 
 use common::{expected_normalized, normalize, read_fixture, recognizer};
 use sotto_core::recognition::{SAMPLE_RATE, Transcript};
+use sotto_core::resample::resample_mono;
+use sotto_core::wav::read_wav_file;
 use sotto_core::{Language, LanguageMode, Recognizer};
 
 /// Streams audio to a dictation in 100 ms chunks, as the capture path does.
@@ -143,6 +145,27 @@ fn cancel_clears_partial_text_and_commits_nothing() {
     assert_eq!(dictation.partial(), None, "partial text is cleared on cancel");
     let transcript = dictation.finish().unwrap();
     assert_eq!(transcript.text, "");
+}
+
+#[test]
+fn resampled_44_and_48_khz_fixtures_match_16_khz_transcripts() {
+    let root = common::fixtures_dir();
+    for (lang, key) in [("en", "en"), ("ru", "ru")] {
+        let expected = expected_normalized(lang);
+        let wav16 = read_wav_file(&root.join(format!("{key}_16k.wav"))).expect("16k wav");
+        for rate in ["44k", "48k"] {
+            let path = root.join(format!("{key}_{rate}.wav"));
+            let wav = read_wav_file(&path).expect("rate wav");
+            let resampled = resample_mono(&wav.samples, wav.sample_rate);
+            let expected_len = (wav.samples.len() as u64 * SAMPLE_RATE as u64 / wav.sample_rate as u64) as usize;
+            let delta = (resampled.len() as i64 - expected_len as i64).unsigned_abs();
+            assert!(delta <= 2, "{path:?} duration mismatch");
+            let transcript = transcribe(recognizer(), &resampled, LanguageMode::Fixed(if key == "en" { Language::En } else { Language::Ru }));
+            assert_eq!(normalize(&transcript.text), expected, "{path:?}");
+        }
+        let direct = transcribe(recognizer(), &wav16.samples, LanguageMode::Fixed(if key == "en" { Language::En } else { Language::Ru }));
+        assert_eq!(normalize(&direct.text), expected);
+    }
 }
 
 #[test]

@@ -4,9 +4,13 @@
 //! language settings, the recognition seam (audio in, committed transcript out), a minimal
 //! WAV reader for fixtures and the dev CLI, and the app data directory layout.
 
+pub mod hotkey;
 pub mod instance;
 pub mod models;
 pub mod language;
+pub mod paste;
+pub mod postprocess;
+pub mod resample;
 pub mod paths;
 pub mod recognition;
 pub mod settings;
