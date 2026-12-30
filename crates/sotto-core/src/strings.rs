@@ -33,6 +33,31 @@ pub const EN: &[(&str, &str)] = &[
     ("status.partial", "Partial text"),
     ("status.partial.empty", "No partial text yet"),
     ("status.error", "Error"),
+    (
+        "status.error.paste_skipped",
+        "Paste skipped: a Sotto window is focused. The transcript is on the clipboard.",
+    ),
+    (
+        "status.error.paste_left_clipboard",
+        "Paste injection failed. The transcript is on the clipboard.",
+    ),
+    (
+        "status.error.accessibility",
+        "Accessibility permission is required for paste and global Escape. Open System Settings to grant it.",
+    ),
+    ("status.error.clipboard_write", "Could not write the clipboard."),
+    (
+        "status.error.linux_no_xclip",
+        "Install xclip or xsel on PATH to paste on X11 (transcript is on the clipboard).",
+    ),
+    (
+        "status.error.wayland_no_paste_tools",
+        "Install wtype, ydotool, or wl-copy+wl-paste+wtype for Wayland paste (transcript on clipboard).",
+    ),
+    ("status.accessibility", "Accessibility"),
+    ("status.accessibility.granted", "Granted"),
+    ("status.accessibility.denied", "Not granted — paste and global Esc need it"),
+    ("status.open_accessibility_settings", "Open Accessibility Settings"),
     ("settings.title", "Sotto Settings"),
     ("settings.language", "Recognition language"),
     ("settings.ui_language", "Interface language"),
@@ -94,6 +119,31 @@ pub const RU: &[(&str, &str)] = &[
     ("status.partial", "Распознанный текст"),
     ("status.partial.empty", "Текста пока нет"),
     ("status.error", "Ошибка"),
+    (
+        "status.error.paste_skipped",
+        "Вставка пропущена: окно Sotto в фокусе. Текст на буфере обмена.",
+    ),
+    (
+        "status.error.paste_left_clipboard",
+        "Не удалось вставить. Текст остаётся в буфере обмена.",
+    ),
+    (
+        "status.error.accessibility",
+        "Нужен доступ Универсального доступа для вставки и глобального Esc. Выдайте его в «Системных настройках».",
+    ),
+    ("status.error.clipboard_write", "Не удалось записать буфер обмена."),
+    (
+        "status.error.linux_no_xclip",
+        "Для вставки на X11 нужны xclip или xsel в PATH (текст на буфере обмена).",
+    ),
+    (
+        "status.error.wayland_no_paste_tools",
+        "Для Wayland установите wtype, ydotool или wl-copy+wl-paste+wtype (текст на буфере).",
+    ),
+    ("status.accessibility", "Универсальный доступ"),
+    ("status.accessibility.granted", "Разрешено"),
+    ("status.accessibility.denied", "Нет доступа — нужен для вставки и глобального Esc"),
+    ("status.open_accessibility_settings", "Открыть настройки доступа"),
     ("settings.title", "Настройки Sotto"),
     ("settings.language", "Язык распознавания"),
     ("settings.ui_language", "Язык интерфейса"),

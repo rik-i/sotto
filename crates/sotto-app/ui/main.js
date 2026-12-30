@@ -24,6 +24,27 @@ async function refresh() {
     retryBtn.hidden = true;
   }
 
+  const a11yRow = document.getElementById("accessibility-row");
+  if (view.accessibility_granted === false) {
+    a11yRow.hidden = false;
+    document.getElementById("accessibility-label").textContent =
+      view.catalog["status.accessibility"];
+    document.getElementById("accessibility-value").textContent =
+      view.catalog["status.accessibility.denied"];
+    document.getElementById("btn-accessibility").textContent =
+      view.catalog["status.open_accessibility_settings"];
+  } else if (view.accessibility_granted === true) {
+    a11yRow.hidden = false;
+    document.getElementById("accessibility-label").textContent =
+      view.catalog["status.accessibility"];
+    document.getElementById("accessibility-value").textContent =
+      view.catalog["status.accessibility.granted"];
+    document.getElementById("btn-accessibility").hidden = true;
+  } else {
+    a11yRow.hidden = true;
+    document.getElementById("btn-accessibility").hidden = false;
+  }
+
   const noticeEl = document.getElementById("notice-text");
   if (view.notice) {
     noticeEl.hidden = false;
@@ -45,6 +66,10 @@ async function refresh() {
 
 document.getElementById("btn-retry").addEventListener("click", () => {
   invoke("retry_models");
+});
+
+document.getElementById("btn-accessibility").addEventListener("click", () => {
+  invoke("open_accessibility_settings").catch(console.error);
 });
 
 document.getElementById("btn-settings").addEventListener("click", () => {

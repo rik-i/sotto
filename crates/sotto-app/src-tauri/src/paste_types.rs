@@ -4,5 +4,14 @@ pub enum PasteResult {
     Pasted,
     SkippedAppFocused,
     LeftOnClipboard,
-    Blocked(String),
+    Blocked(PasteBlockedReason),
+}
+
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub enum PasteBlockedReason {
+    Accessibility,
+    ClipboardWrite,
+    LinuxNoClipboardTool,
+    WaylandNoPasteTools,
 }

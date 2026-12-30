@@ -3,6 +3,7 @@ pub mod session;
 mod modifier_ptt;
 mod sound;
 mod wayland_paste;
+mod wayland_portal;
 mod x11_escape;
 mod x11_inject;
 mod x11_paste;
@@ -47,3 +48,5 @@ pub fn wayland_hotkey_notice() -> Option<&'static str> {
         None
     }
 }
+
+pub use wayland_portal::PortalHotkeys;

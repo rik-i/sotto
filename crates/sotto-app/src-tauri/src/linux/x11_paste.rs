@@ -21,9 +21,7 @@ pub fn paste_transcript(
             return PasteResult::Nothing;
         }
         let _ = Clipboard::new().and_then(|mut c| c.set_text(text));
-        return PasteResult::Blocked(
-            "paste needs xclip or xsel on PATH (transcript is on the clipboard)".into(),
-        );
+        return PasteResult::Blocked(crate::paste_types::PasteBlockedReason::LinuxNoClipboardTool);
     };
     let text = postprocess(raw_text, settings);
     match decide_paste(&text, settings_window_focused) {
@@ -32,14 +30,14 @@ pub fn paste_transcript(
             if write_text_clipboard(&transcript) {
                 PasteResult::SkippedAppFocused
             } else {
-                PasteResult::Blocked("could not write clipboard".into())
+                PasteResult::Blocked(crate::paste_types::PasteBlockedReason::ClipboardWrite)
             }
         }
         PasteDecision::Execute { transcript } => {
             let snapshot = read_clipboard_text();
             let primary_snapshot = read_primary(&tool);
             if write_text_clipboard(&transcript).is_err() {
-                return PasteResult::Blocked("could not write clipboard".into());
+                return PasteResult::Blocked(crate::paste_types::PasteBlockedReason::ClipboardWrite);
             }
             write_primary(&tool, &transcript);
             let inject_ok = send_shift_insert().unwrap_or(false);

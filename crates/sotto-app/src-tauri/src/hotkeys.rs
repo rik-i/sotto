@@ -40,6 +40,65 @@ fn shortcut_modifiers(modifiers: &[ModifierPress]) -> Modifiers {
     out
 }
 
+/// GTK / XDG portal accelerator, e.g. `<Control><Shift>space`.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn shortcut_to_portal_trigger(shortcut: &Shortcut) -> Option<String> {
+    match shortcut {
+        Shortcut::ModifierOnly(press) => {
+            let mod_token = match press.modifier {
+                Modifier::Ctrl => {
+                    if press.right {
+                        "<Control_R>"
+                    } else {
+                        "<Control>"
+                    }
+                }
+                Modifier::Alt | Modifier::Option => {
+                    if press.right {
+                        "<Alt_R>"
+                    } else {
+                        "<Alt>"
+                    }
+                }
+                Modifier::Shift => {
+                    if press.right {
+                        "<Shift_R>"
+                    } else {
+                        "<Shift>"
+                    }
+                }
+                Modifier::Cmd => {
+                    if press.right {
+                        "<Super_R>"
+                    } else {
+                        "<Super>"
+                    }
+                }
+            };
+            Some(mod_token.to_owned())
+        }
+        Shortcut::Combo { modifiers, key } => {
+            let mut out = String::new();
+            for press in modifiers {
+                let token = match press.modifier {
+                    Modifier::Ctrl => "<Control>",
+                    Modifier::Alt | Modifier::Option => "<Alt>",
+                    Modifier::Shift => "<Shift>",
+                    Modifier::Cmd => "<Super>",
+                };
+                out.push_str(token);
+            }
+            let key_token = match key {
+                Key::Space => "space".to_owned(),
+                Key::Letter(c) => c.to_ascii_lowercase().to_string(),
+                _ => return None,
+            };
+            out.push_str(&key_token);
+            Some(out)
+        }
+    }
+}
+
 fn key_to_code(key: Key) -> Result<Code, String> {
     Ok(match key {
         Key::Space => Code::Space,

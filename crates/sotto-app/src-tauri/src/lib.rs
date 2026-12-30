@@ -30,6 +30,7 @@ mod audio_devices;
 mod overlay;
 mod overlay_place;
 mod paste_last;
+mod paste_messages;
 mod paste_types;
 mod platform;
 mod tray_menu;
@@ -117,6 +118,7 @@ struct StatusView {
     notice: Option<String>,
     show_retry: bool,
     status_closable: bool,
+    accessibility_granted: Option<bool>,
 }
 
 fn status_state_key(status: StatusState, recording_mode: Option<RecordingMode>) -> &'static str {
@@ -157,6 +159,10 @@ fn build_status_view(state: &ShellState) -> StatusView {
         notice: state.notice.clone(),
         show_retry: state.show_retry,
         status_closable: state.status_closable,
+        #[cfg(target_os = "macos")]
+        accessibility_granted: Some(crate::macos::accessibility::is_trusted(false)),
+        #[cfg(not(target_os = "macos"))]
+        accessibility_granted: None,
     }
 }
 
@@ -277,6 +283,18 @@ fn retry_models(app: AppHandle) {
     models_worker::retry_model_sync(app);
 }
 
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn open_accessibility_settings(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url(
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+            None::<&str>,
+        )
+        .map_err(|e| e.to_string())
+}
+
 fn dispatch_instance_command(app: &AppHandle, command: InstanceCommand) {
     match command {
         InstanceCommand::ShowStatus => show_status(app),
@@ -342,7 +360,9 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
             settings_window::stop_input_level_meter,
             retry_models,
             quit_app,
-            logging::open_logs_folder
+            logging::open_logs_folder,
+            #[cfg(target_os = "macos")]
+            open_accessibility_settings
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
@@ -385,6 +405,10 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
             let show_on_start = !options.autostart && (first_launch || !tray_available);
             if first_launch {
                 notify::request_permission(app.handle());
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = crate::macos::accessibility::is_trusted(true);
+                }
                 mark_first_launch_done();
             }
             if show_on_start {
@@ -421,6 +445,11 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if matches!(window.label(), STATUS_WINDOW | SETTINGS_WINDOW)
+                && let WindowEvent::Focused(true) = event
+            {
+                let _ = window.emit("status-refresh", ());
+            }
             if window.label() != STATUS_WINDOW {
                 return;
             }

@@ -18,7 +18,7 @@ use crate::hotkey_hub::{DictationActivity, HotkeyHub, HotkeyHubMsg};
 use crate::hotkeys::{hotkey_from_shortcut, map_hotkey};
 use crate::platform::{
     global_escape_active, overlay_supported, paste_transcript, play_record_start_if_enabled,
-    play_record_stop_if_enabled, EscapeCapture, ModifierPttMonitor, PasteResult,
+    play_record_stop_if_enabled, EscapeCapture, ModifierPttMonitor,
 };
 use crate::overlay::{
     hide_after_delay, hide_immediate, set_processing, show_recording, OverlayRuntime,
@@ -369,6 +369,8 @@ struct HotkeyBindings {
     modifier_ptt: Option<ModifierPttMonitor>,
     modifier_press: Option<ModifierPress>,
     mod_tx: Option<Sender<HotkeyEvent>>,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    portal: Option<crate::linux::PortalHotkeys>,
 }
 
 impl HotkeyBindings {
@@ -382,6 +384,8 @@ impl HotkeyBindings {
             modifier_ptt: None,
             modifier_press: None,
             mod_tx: None,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            portal: None,
         }
     }
 
@@ -395,6 +399,18 @@ impl HotkeyBindings {
 
     fn apply(&mut self, ptt: &Shortcut, toggle: &Shortcut) -> Result<(), String> {
         self.unregister_all();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if crate::linux::session::is_wayland() {
+            if let Some(tx) = self.mod_tx.clone() {
+                match crate::linux::PortalHotkeys::start(ptt, toggle, tx) {
+                    Ok(portal) => {
+                        self.portal = Some(portal);
+                        return Ok(());
+                    }
+                    Err(err) => log::warn!("Wayland portal shortcuts unavailable: {err}"),
+                }
+            }
+        }
         match ptt {
             Shortcut::ModifierOnly(press) => {
                 self.modifier_press = Some(*press);
@@ -436,6 +452,10 @@ impl HotkeyBindings {
         self.modifier_press = None;
         self.ptt_id = 0;
         self.toggle_id = 0;
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            self.portal.take();
+        }
     }
 
     fn map_global(&self, event: GlobalHotKeyEvent) -> Option<HotkeyEvent> {
@@ -460,15 +480,12 @@ fn finish_paste(
         .values()
         .any(|w| w.label() != STATUS_WINDOW && w.is_focused().unwrap_or(false));
     let result = paste_transcript(&committed, &settings, settings_focused);
-    let error = match result {
-        PasteResult::Nothing => None,
-        PasteResult::Pasted => None,
-        PasteResult::SkippedAppFocused => {
-            Some("Paste skipped: a Sotto window is focused. Transcript is on the clipboard.".into())
-        }
-        PasteResult::LeftOnClipboard => Some("Paste injection failed. Transcript is on the clipboard.".into()),
-        PasteResult::Blocked(msg) => Some(msg),
-    };
+    let ui = app
+        .state::<Mutex<ShellState>>()
+        .lock()
+        .expect("shell")
+        .ui_language;
+    let error = crate::paste_messages::paste_error_message(&result, ui);
     update_shell(app, |shell| {
         shell.status = StatusState::Idle;
         shell.recording_mode = None;

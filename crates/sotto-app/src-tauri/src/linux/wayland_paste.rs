@@ -22,7 +22,7 @@ pub fn paste_transcript(
             if Clipboard::new().and_then(|mut c| c.set_text(transcript)).is_ok() {
                 PasteResult::SkippedAppFocused
             } else {
-                PasteResult::Blocked("could not write clipboard".into())
+                PasteResult::Blocked(crate::paste_types::PasteBlockedReason::ClipboardWrite)
             }
         }
         PasteDecision::Execute { transcript } => {
@@ -34,9 +34,7 @@ pub fn paste_transcript(
                 }
             }
             let _ = Clipboard::new().and_then(|mut c| c.set_text(transcript.clone()));
-            PasteResult::Blocked(
-                "install wtype, ydotool, or wl-copy+wl-paste+wtype for Wayland paste (transcript on clipboard)".into(),
-            )
+            PasteResult::Blocked(crate::paste_types::PasteBlockedReason::WaylandNoPasteTools)
         }
     }
 }

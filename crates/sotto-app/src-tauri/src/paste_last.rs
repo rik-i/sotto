@@ -27,12 +27,12 @@ pub fn paste_last_transcript(app: &AppHandle) -> Result<(), String> {
         PasteResult::LeftOnClipboard => {
             show_status(app);
         }
-        PasteResult::Blocked(msg) => {
+        PasteResult::Blocked(reason) => {
             show_status(app);
             let shell = app.state::<std::sync::Mutex<ShellState>>();
             let mut shell = shell.lock().expect("shell");
             shell.status = StatusState::Error;
-            shell.error = Some(msg);
+            shell.error = Some(crate::paste_messages::blocked_message(&reason, shell.ui_language));
         }
     }
     Ok(())

@@ -34,7 +34,7 @@ Same build as X11. Runtime behavior differs:
 - Overlay is disabled (tray carries state).
 - Global Esc is not captured; cancel via tray, settings (focused), or `sotto --cancel`.
 - Paste tries `wtype`, then `ydotool`, then `wl-copy`/`wl-paste` + `wtype` Ctrl+V.
-- Global shortcuts may require the **desktop portal** (`org.freedesktop.portal.GlobalShortcuts`); if unavailable, the status window shows guidance to bind `sotto --toggle` / `sotto --cancel` in the desktop shortcut settings.
+- On Wayland the app tries **xdg-desktop-portal GlobalShortcuts** (`ashpd`) first; on success, PTT/toggle come from the portal consent UI. If the portal is unavailable, registration falls back to `global-hotkey` and the status notice points at `sotto --toggle` / `sotto --cancel` desktop bindings.
 
 ## Manual verification
 

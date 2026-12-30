@@ -22,18 +22,18 @@ pub fn paste_transcript(
             if write_clipboard(&transcript) {
                 PasteResult::SkippedAppFocused
             } else {
-                PasteResult::Blocked("could not write clipboard".into())
+                PasteResult::Blocked(crate::paste_types::PasteBlockedReason::ClipboardWrite)
             }
         }
         PasteDecision::Execute { transcript } => {
             let mut clipboard = match Clipboard::new() {
                 Ok(c) => c,
-                Err(err) => return PasteResult::Blocked(err.to_string()),
+                Err(_err) => return PasteResult::Blocked(crate::paste_types::PasteBlockedReason::ClipboardWrite),
             };
             let snapshot = clipboard.get_text().ok();
             let snapshot_taken = snapshot.is_some();
             if clipboard.set_text(&transcript).is_err() {
-                return PasteResult::Blocked("could not write clipboard".into());
+                return PasteResult::Blocked(crate::paste_types::PasteBlockedReason::ClipboardWrite);
             }
             let inject_ok = send_ctrl_v();
             thread::sleep(Duration::from_millis(PASTE_SETTLE_MS));
