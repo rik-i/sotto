@@ -1,0 +1,24 @@
+{
+  "ru": {
+    "16k": "ru_16k.wav",
+    "44k": "ru_44k.wav",
+    "48k": "ru_48k.wav",
+    "transcript": "Наше время почти истекло.",
+    "normalized": "наше время почти истекло"
+  },
+  "en": {
+    "16k": "en_16k.wav",
+    "44k": "en_44k.wav",
+    "48k": "en_48k.wav",
+    "transcript": "A rolling stone gathers no moss.",
+    "normalized": "a rolling stone gathers no moss"
+  },
+  "silence": {
+    "file": "silence_16k.wav",
+    "normalized": ""
+  },
+  "near_silence": {
+    "file": "near_silence_16k.wav",
+    "normalized": ""
+  }
+}
