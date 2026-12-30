@@ -21,6 +21,9 @@ use crate::macos::escape::EscapeCapture;
 use crate::macos::modifier_ptt::ModifierPttMonitor;
 use crate::macos::paste::{paste_transcript, PasteResult};
 use crate::macos::sound::{play_record_start_if_enabled, play_record_stop_if_enabled};
+use crate::overlay::{
+    hide_after_delay, hide_immediate, set_processing, show_recording, OverlayRuntime,
+};
 use crate::models_worker::RecognizerSlot;
 use crate::{show_status, DictationCancel, ShellState, StatusState, STATUS_WINDOW};
 use sotto_core::strings::text;
@@ -140,6 +143,10 @@ fn orchestrator(
     let mut active_ptt = ptt;
     let mut active_toggle = toggle;
     let mut paused = false;
+    let (overlay_audio_tx, overlay_audio_rx) = mpsc::channel::<Vec<f32>>();
+    let mut overlay_runtime = OverlayRuntime::new();
+    let mut overlay_partial = String::new();
+    let mut overlay_language = LanguageMode::DEFAULT;
 
     loop {
         while let Ok(msg) = hub_rx.try_recv() {
@@ -180,8 +187,15 @@ fn orchestrator(
                 &mut escape_capture,
                 &rt_tx,
                 &cancel_tx,
+                &mut overlay_runtime,
+                &overlay_partial,
+                &mut overlay_language,
+                overlay_audio_tx.clone(),
                 action,
             );
+        }
+        while let Ok(chunk) = overlay_audio_rx.try_recv() {
+            let _ = overlay_runtime.push_audio(&chunk);
         }
         while let Ok(()) = cancel_rx.try_recv() {
             if mic.is_none() {
@@ -194,6 +208,8 @@ fn orchestrator(
             let _ = fsm.handle(HotkeyEvent::Escape);
             let _ = rt_tx.send(RtCommand::Cancel);
             hub.set_activity(DictationActivity::Idle);
+            hide_immediate(&app, &mut overlay_runtime);
+            overlay_partial.clear();
             set_phase(&app, StatusState::Idle);
             update_shell(&app, |shell| {
                 shell.partial.clear();
@@ -203,13 +219,16 @@ fn orchestrator(
         }
 
         while let Ok(partial) = partial_rx.try_recv() {
+            overlay_partial = partial.clone();
             update_shell(&app, |shell| {
                 if shell.status == StatusState::Recording {
                     shell.partial = partial;
                 }
             });
             emit_refresh(&app);
+            let _ = overlay_runtime.tick_emit(&app, &overlay_partial, overlay_language);
         }
+        let _ = overlay_runtime.tick_emit(&app, &overlay_partial, overlay_language);
 
         let event = match GlobalHotKeyEvent::receiver().recv_timeout(Duration::from_millis(30)) {
             Ok(ev) => ev,
@@ -225,6 +244,10 @@ fn orchestrator(
             &mut escape_capture,
             &rt_tx,
             &cancel_tx,
+            &mut overlay_runtime,
+            &overlay_partial,
+            &mut overlay_language,
+            overlay_audio_tx.clone(),
             action,
         );
     }
@@ -239,6 +262,10 @@ fn process_hotkey_action(
     escape_capture: &mut Option<EscapeCapture>,
     rt_tx: &Sender<RtCommand>,
     cancel_tx: &Sender<()>,
+    overlay_runtime: &mut OverlayRuntime,
+    overlay_partial: &str,
+    overlay_language: &mut LanguageMode,
+    overlay_audio_tx: Sender<Vec<f32>>,
     action: HotkeyAction,
 ) {
     match action {
@@ -248,13 +275,15 @@ fn process_hotkey_action(
             let language = SettingsStore::for_app()
                 .map(|s| s.load().language)
                 .unwrap_or(LanguageMode::DEFAULT);
+            *overlay_language = language;
             let _ = rt_tx.send(RtCommand::Start(language));
-            match open_mic(rt_tx.clone()) {
+            match open_mic(rt_tx.clone(), overlay_audio_tx) {
                 Ok(stream) => {
                     *mic = Some(stream);
                     *escape_capture = EscapeCapture::install(cancel_tx.clone());
                     let global_esc = is_trusted(false) && escape_capture.is_some();
                     play_record_start_if_enabled();
+                    show_recording(app, overlay_runtime, language);
                     show_status(app);
                     set_recording(app, mode, global_esc);
                 }
@@ -271,6 +300,7 @@ fn process_hotkey_action(
             }
             mic.take();
             play_record_stop_if_enabled();
+            set_processing(app, overlay_runtime, overlay_partial, *overlay_language);
             fsm.note_transcribing();
             set_phase(app, StatusState::Transcribing);
             let (done_tx, done_rx) = mpsc::channel();
@@ -278,7 +308,7 @@ fn process_hotkey_action(
             let text = done_rx.recv().unwrap_or_default();
             fsm.note_pasting();
             set_phase(app, StatusState::Pasting);
-            finish_paste(app, hub, fsm, text);
+            finish_paste(app, hub, fsm, text, overlay_runtime);
         }
         HotkeyAction::CancelRecording => {
             if let Some(esc) = escape_capture.take() {
@@ -287,6 +317,7 @@ fn process_hotkey_action(
             mic.take();
             let _ = rt_tx.send(RtCommand::Cancel);
             hub.set_activity(DictationActivity::Idle);
+            hide_immediate(app, overlay_runtime);
             fsm.note_idle();
             set_phase(app, StatusState::Idle);
         }
@@ -396,7 +427,13 @@ pub(crate) fn hotkey_from_shortcut(shortcut: &Shortcut) -> Result<HotKey, String
     }
 }
 
-fn finish_paste(app: &AppHandle, hub: &HotkeyHub, fsm: &mut HotkeyState, raw_text: String) {
+fn finish_paste(
+    app: &AppHandle,
+    hub: &HotkeyHub,
+    fsm: &mut HotkeyState,
+    raw_text: String,
+    overlay_runtime: &mut OverlayRuntime,
+) {
     let settings = SettingsStore::for_app().map(|s| s.load()).unwrap_or_default();
     let settings_focused = app
         .webview_windows()
@@ -421,6 +458,7 @@ fn finish_paste(app: &AppHandle, hub: &HotkeyHub, fsm: &mut HotkeyState, raw_tex
     emit_refresh(app);
     fsm.note_idle();
     hub.set_activity(DictationActivity::Idle);
+    hide_after_delay(app.clone(), overlay_runtime);
 }
 
 fn map_hotkey(event: GlobalHotKeyEvent, ptt_id: u32, toggle_id: u32) -> Option<HotkeyEvent> {
@@ -437,13 +475,14 @@ fn map_hotkey(event: GlobalHotKeyEvent, ptt_id: u32, toggle_id: u32) -> Option<H
     }
 }
 
-fn open_mic(rt_tx: Sender<RtCommand>) -> Result<cpal::Stream, String> {
+fn open_mic(rt_tx: Sender<RtCommand>, overlay_tx: Sender<Vec<f32>>) -> Result<cpal::Stream, String> {
     let settings = SettingsStore::for_app()
         .map(|s| s.load())
         .unwrap_or_default();
     let device = resolve_input_device(&settings)?;
     open_mic_stream(device, move |chunk| {
         let _ = rt_tx.send(RtCommand::Audio(chunk.to_vec()));
+        let _ = overlay_tx.send(chunk.to_vec());
     })
 }
 

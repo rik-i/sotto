@@ -36,6 +36,7 @@ pub(crate) struct SettingsEditorView {
     ui_language: String,
     append_space: bool,
     sound_feedback: bool,
+    overlay_enabled: bool,
     replacements: Vec<ReplacementRow>,
     push_to_talk_shortcut: String,
     toggle_shortcut: String,
@@ -57,6 +58,7 @@ pub(crate) struct SettingsPatch {
     ui_language: String,
     append_space: bool,
     sound_feedback: bool,
+    overlay_enabled: bool,
     replacements: Vec<ReplacementRow>,
     input_device: Option<String>,
 }
@@ -85,6 +87,7 @@ pub(crate) fn save_settings(
         .ok_or_else(|| "invalid ui_language".to_owned())?;
     current.append_space = patch.append_space;
     current.sound_feedback = patch.sound_feedback;
+    current.overlay_enabled = patch.overlay_enabled;
     current.input_device = patch.input_device.filter(|id| !id.is_empty());
     current.replacements = patch
         .replacements
@@ -130,6 +133,7 @@ fn build_editor(shell: &ShellState, settings: &Settings, message: Option<String>
         ui_language: settings.ui_language.code().to_owned(),
         append_space: settings.append_space,
         sound_feedback: settings.sound_feedback,
+        overlay_enabled: settings.overlay_enabled,
         replacements: settings
             .replacements
             .iter()

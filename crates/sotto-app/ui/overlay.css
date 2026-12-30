@@ -1,0 +1,97 @@
+:root {
+  --accent: #14b8a6;
+  --processing: #64748b;
+}
+
+html,
+body {
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 auto;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #0f172a 88%, transparent);
+  border: 1px solid color-mix(in srgb, white 12%, transparent);
+  color: #f8fafc;
+  box-shadow: 0 8px 28px color-mix(in srgb, black 35%, transparent);
+  opacity: 1;
+  transition: opacity 280ms ease;
+}
+
+.pill.hidden {
+  opacity: 0;
+}
+
+.pill.fade-out {
+  opacity: 0;
+}
+
+.pill.processing .dot,
+.pill.processing .bar {
+  background: var(--processing);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1.1s ease-in-out infinite;
+}
+
+.pill.processing .dot {
+  animation: none;
+  opacity: 0.75;
+}
+
+.bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 22px;
+}
+
+.bar {
+  width: 4px;
+  min-height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  transform-origin: bottom;
+  transition: transform 60ms linear;
+}
+
+.words {
+  max-width: 200px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+
+.badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 0.65;
+  }
+}

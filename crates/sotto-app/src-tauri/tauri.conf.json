@@ -7,6 +7,7 @@
     "frontendDist": "../ui"
   },
   "app": {
+    "macOSPrivateApi": true,
     "withGlobalTauri": true,
     "windows": [
       {
@@ -19,6 +20,20 @@
         "visible": false,
         "focus": false,
         "skipTaskbar": true
+      },
+      {
+        "label": "overlay",
+        "title": "Sotto Overlay",
+        "url": "overlay.html",
+        "width": 420,
+        "height": 52,
+        "resizable": false,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false
       },
       {
         "label": "settings",

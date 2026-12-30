@@ -5,6 +5,7 @@
 //! WAV reader for fixtures and the dev CLI, and the app data directory layout.
 
 pub mod hotkey;
+pub mod overlay_spectrum;
 pub mod instance;
 pub mod models;
 pub mod language;

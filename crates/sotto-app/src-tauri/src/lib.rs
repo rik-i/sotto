@@ -25,6 +25,8 @@ mod shortcut_capture;
 #[cfg(target_os = "macos")]
 mod audio_devices;
 #[cfg(target_os = "macos")]
+mod overlay;
+#[cfg(target_os = "macos")]
 mod dictation;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -355,6 +357,13 @@ pub fn run(instance: InstanceServer) {
             }
 
             if let Some(window) = app.get_webview_window(STATUS_WINDOW) {
+                let _ = window.set_focusable(false);
+            }
+
+            #[cfg(target_os = "macos")]
+            if let Some(window) = app.get_webview_window(overlay::OVERLAY_WINDOW) {
+                let _ = window.set_ignore_cursor_events(true);
+                let _ = window.set_always_on_top(true);
                 let _ = window.set_focusable(false);
             }
 

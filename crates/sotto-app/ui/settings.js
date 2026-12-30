@@ -137,6 +137,7 @@ async function refresh() {
   document.getElementById("label-ui-language").textContent = c["settings.ui_language"];
   document.getElementById("label-append-space").textContent = c["settings.append_space"];
   document.getElementById("label-sound-feedback").textContent = c["settings.sound_feedback"];
+  document.getElementById("label-overlay-enabled").textContent = c["settings.overlay_enabled"];
   document.getElementById("label-replacements").textContent = c["settings.replacements"];
   document.getElementById("btn-add-replacement").textContent = c["settings.add_replacement"];
   document.getElementById("btn-save").textContent = c["settings.save"];
@@ -155,6 +156,7 @@ async function refresh() {
   uiSelect.value = view.ui_language;
   document.getElementById("append-space").checked = view.append_space;
   document.getElementById("sound-feedback").checked = view.sound_feedback;
+  document.getElementById("overlay-enabled").checked = view.overlay_enabled;
 
   const list = document.getElementById("replacements");
   list.replaceChildren();
@@ -204,6 +206,7 @@ document.getElementById("btn-save").addEventListener("click", async () => {
       ui_language: document.getElementById("ui-language").value,
       append_space: document.getElementById("append-space").checked,
       sound_feedback: document.getElementById("sound-feedback").checked,
+      overlay_enabled: document.getElementById("overlay-enabled").checked,
       input_device: document.getElementById("input-device").value || null,
       replacements,
     },
