@@ -10,6 +10,48 @@ const LANG_LABEL_KEYS = {
   auto: "language.auto",
 };
 
+let capturing = null;
+let catalogCache = {};
+
+function modifierTokens(event) {
+  const mods = [];
+  const add = (name, key, loc) => {
+    if (!key) return;
+    const right = loc === 2;
+    mods.push(right ? `Right ${name}` : name);
+  };
+  add("Ctrl", event.ctrlKey, event.location);
+  add("Alt", event.altKey, event.location);
+  add("Option", event.altKey, event.location);
+  add("Shift", event.shiftKey, event.location);
+  add("Cmd", event.metaKey, event.location);
+  return [...new Set(mods)].filter(
+    (m) => m !== "Option" || !mods.includes("Alt"),
+  );
+}
+
+function mainKeyToken(event) {
+  if (event.key === " ") return "Space";
+  if (event.key === "Control" || event.key === "Alt" || event.key === "Shift" || event.key === "Meta") {
+    return null;
+  }
+  if (event.key.length === 1) return event.key.toUpperCase();
+  if (event.key.startsWith("Arrow")) return event.key.replace("Arrow", "");
+  return event.key;
+}
+
+function captureShortcut(event) {
+  const mods = modifierTokens(event);
+  const key = mainKeyToken(event);
+  if (!key && mods.length === 1) {
+    return mods[0];
+  }
+  if (!key || mods.length === 0) {
+    return null;
+  }
+  return `${mods.join("+")}+${key}`;
+}
+
 function fillSelect(select, keys, catalog, labelKeys) {
   select.replaceChildren();
   for (const key of keys) {
@@ -52,9 +94,21 @@ function replacementRow(catalog, row = { from: "", to: "" }) {
   return wrap;
 }
 
+function updateCaptureUi() {
+  const hint = document.getElementById("shortcut-capture-hint");
+  if (capturing) {
+    hint.hidden = false;
+    hint.textContent = catalogCache["settings.shortcut.capture"];
+  } else {
+    hint.hidden = true;
+    hint.textContent = "";
+  }
+}
+
 async function refresh() {
   const view = await invoke("get_settings_editor");
   const c = view.catalog;
+  catalogCache = c;
   document.getElementById("title").textContent = c["settings.title"];
   document.getElementById("label-language").textContent = c["settings.language"];
   document.getElementById("label-ui-language").textContent = c["settings.ui_language"];
@@ -62,6 +116,12 @@ async function refresh() {
   document.getElementById("label-replacements").textContent = c["settings.replacements"];
   document.getElementById("btn-add-replacement").textContent = c["settings.add_replacement"];
   document.getElementById("btn-save").textContent = c["settings.save"];
+  document.getElementById("label-shortcut-ptt").textContent = c["settings.shortcut.ptt"];
+  document.getElementById("label-shortcut-toggle").textContent = c["settings.shortcut.toggle"];
+  document.getElementById("shortcut-ptt-value").textContent = view.push_to_talk_shortcut;
+  document.getElementById("shortcut-toggle-value").textContent = view.toggle_shortcut;
+  document.getElementById("btn-capture-ptt").textContent = c["settings.shortcut.change"];
+  document.getElementById("btn-capture-toggle").textContent = c["settings.shortcut.change"];
 
   const langSelect = document.getElementById("language");
   const uiSelect = document.getElementById("ui-language");
@@ -85,7 +145,20 @@ async function refresh() {
     saved.hidden = true;
     saved.textContent = "";
   }
+  updateCaptureUi();
 }
+
+document.getElementById("btn-capture-ptt").addEventListener("click", async () => {
+  capturing = "push_to_talk";
+  await invoke("begin_shortcut_capture", { role: capturing });
+  updateCaptureUi();
+});
+
+document.getElementById("btn-capture-toggle").addEventListener("click", async () => {
+  capturing = "toggle";
+  await invoke("begin_shortcut_capture", { role: capturing });
+  updateCaptureUi();
+});
 
 document.getElementById("btn-add-replacement").addEventListener("click", async () => {
   const view = await invoke("get_settings_editor");
@@ -111,13 +184,42 @@ document.getElementById("btn-save").addEventListener("click", async () => {
   await refresh();
 });
 
-document.addEventListener("keydown", (event) => {
+document.addEventListener("keydown", async (event) => {
+  if (capturing) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      capturing = null;
+      await invoke("cancel_shortcut_capture");
+      await refresh();
+      return;
+    }
+    const shortcut = captureShortcut(event);
+    if (!shortcut) return;
+    event.preventDefault();
+    try {
+      await invoke("finish_shortcut_capture", {
+        role: capturing,
+        shortcut,
+      });
+      capturing = null;
+      await refresh();
+    } catch (err) {
+      console.error(err);
+      capturing = null;
+      await refresh();
+    }
+    return;
+  }
   if (event.key === "Escape") {
     invoke("cancel_recording_from_settings").catch(() => {});
   }
 });
 
 listen("settings-refresh", () => {
+  refresh().catch(console.error);
+});
+
+listen("shortcut-capture", () => {
   refresh().catch(console.error);
 });
 

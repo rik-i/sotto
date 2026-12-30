@@ -122,6 +122,27 @@ header h1 {
   grid-column: 1 / -1;
 }
 
+.shortcut-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+
+.shortcut-row code {
+  flex: 1;
+  min-width: 10rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: 0.35rem;
+  border: 1px solid var(--border);
+  font-size: 0.85rem;
+}
+
+.shortcut-row button {
+  flex: 0 0 auto;
+}
+
 .actions {
   display: flex;
   gap: 0.6rem;

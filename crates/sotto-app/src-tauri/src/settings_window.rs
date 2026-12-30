@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::{rebuild_tray, refresh_all_windows, ShellState, SETTINGS_WINDOW};
 
+
 #[derive(Serialize)]
 pub(crate) struct SettingsEditorView {
     catalog: std::collections::BTreeMap<String, String>,
@@ -15,6 +16,8 @@ pub(crate) struct SettingsEditorView {
     ui_language: String,
     append_space: bool,
     replacements: Vec<ReplacementRow>,
+    push_to_talk_shortcut: String,
+    toggle_shortcut: String,
     message: Option<String>,
 }
 
@@ -106,6 +109,8 @@ fn build_editor(shell: &ShellState, settings: &Settings, message: Option<String>
                 to: r.to.clone(),
             })
             .collect(),
+        push_to_talk_shortcut: settings.push_to_talk_shortcut.to_string(),
+        toggle_shortcut: settings.toggle_shortcut.to_string(),
         message,
     }
 }

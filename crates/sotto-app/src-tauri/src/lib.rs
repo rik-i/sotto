@@ -19,6 +19,10 @@ use sotto_core::strings::{self, text};
 mod models_worker;
 mod settings_window;
 #[cfg(target_os = "macos")]
+mod hotkey_hub;
+#[cfg(target_os = "macos")]
+mod shortcut_capture;
+#[cfg(target_os = "macos")]
 mod dictation;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -309,12 +313,18 @@ pub fn run(instance: InstanceServer) {
         .manage(Arc::clone(&instance))
         .manage(Quitting(AtomicBool::new(false)))
         .manage(DictationCancel(std::sync::Mutex::new(None)))
+        .manage(crate::hotkey_hub::HotkeyHub::new())
+        .manage(crate::shortcut_capture::ShortcutCapture(std::sync::Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![
             get_status_view,
             open_settings,
             settings_window::get_settings_editor,
             settings_window::save_settings,
             cancel_recording_from_settings,
+            shortcut_capture::begin_shortcut_capture,
+            shortcut_capture::cancel_shortcut_capture,
+            shortcut_capture::finish_shortcut_capture,
+            shortcut_capture::get_capture_status,
             retry_models,
             quit_app
         ])

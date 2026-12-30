@@ -16,8 +16,10 @@ use sotto_core::settings::SettingsStore;
 use sotto_core::shortcut::{Key, Modifier, ModifierPress, Shortcut};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::hotkey_hub::{DictationActivity, HotkeyHub, HotkeyHubMsg};
 use crate::macos::accessibility::is_trusted;
 use crate::macos::escape::EscapeCapture;
+use crate::macos::modifier_ptt::ModifierPttMonitor;
 use crate::macos::paste::{paste_transcript, PasteResult};
 use crate::models_worker::RecognizerSlot;
 use crate::{show_status, DictationCancel, ShellState, StatusState, STATUS_WINDOW};
@@ -58,6 +60,9 @@ pub fn start(app: &AppHandle) {
         .spawn(move || recognition_thread(recognizer, rt_rx, partial_tx))
         .expect("rt");
 
+    let (hub_tx, hub_rx) = crate::hotkey_hub::channel();
+    app.state::<HotkeyHub>().bind(hub_tx);
+
     let app = app.clone();
     thread::Builder::new()
         .name("sotto-orch".into())
@@ -70,6 +75,7 @@ pub fn start(app: &AppHandle) {
                 partial_rx,
                 cancel_rx,
                 cancel_tx,
+                hub_rx,
             )
         })
         .expect("orch");
@@ -108,6 +114,7 @@ fn recognition_thread(recognizer: Arc<Recognizer>, rx: Receiver<RtCommand>, part
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn orchestrator(
     app: AppHandle,
     ptt: Shortcut,
@@ -116,21 +123,66 @@ fn orchestrator(
     partial_rx: Receiver<String>,
     cancel_rx: Receiver<()>,
     cancel_tx: Sender<()>,
+    hub_rx: Receiver<HotkeyHubMsg>,
 ) {
     let _ = is_trusted(true);
-    let manager = GlobalHotKeyManager::new().expect("hotkeys");
-    let ptt_hotkey = shortcut_to_hotkey(ptt).expect("push-to-talk shortcut");
-    let toggle_hotkey = shortcut_to_hotkey(toggle).expect("toggle shortcut");
-    let ptt_id = ptt_hotkey.id;
-    let toggle_id = toggle_hotkey.id;
-    let _ = manager.register(ptt_hotkey);
-    let _ = manager.register(toggle_hotkey);
+    let hub = app.state::<HotkeyHub>();
+    let mut bindings = HotkeyBindings::new();
+    if let Err(err) = bindings.apply(&ptt, &toggle) {
+        show_shortcut_error(&app, &err);
+    }
+    let (mod_tx, mod_rx) = mpsc::channel::<HotkeyEvent>();
+    bindings.wire_modifier_channel(mod_tx);
 
     let mut fsm = HotkeyState::idle();
     let mut mic: Option<cpal::Stream> = None;
     let mut escape_capture: Option<EscapeCapture> = None;
+    let mut active_ptt = ptt;
+    let mut active_toggle = toggle;
+    let mut paused = false;
 
     loop {
+        while let Ok(msg) = hub_rx.try_recv() {
+            match msg {
+                HotkeyHubMsg::PauseRegistration => {
+                    bindings.pause();
+                    paused = true;
+                }
+                HotkeyHubMsg::ResumeRegistration => {
+                    if let Err(err) = bindings.apply(&active_ptt, &active_toggle) {
+                        show_shortcut_error(&app, &err);
+                    }
+                    paused = false;
+                }
+                HotkeyHubMsg::ApplyShortcuts {
+                    push_to_talk,
+                    toggle: new_toggle,
+                } => {
+                    active_ptt = push_to_talk;
+                    active_toggle = new_toggle;
+                    if paused {
+                        continue;
+                    }
+                    if let Err(err) = bindings.apply(&active_ptt, &active_toggle) {
+                        show_shortcut_error(&app, &err);
+                    }
+                }
+            }
+        }
+
+        while let Ok(event) = mod_rx.try_recv() {
+            let action = fsm.handle(event);
+            process_hotkey_action(
+                &app,
+                &hub,
+                &mut fsm,
+                &mut mic,
+                &mut escape_capture,
+                &rt_tx,
+                &cancel_tx,
+                action,
+            );
+        }
         while let Ok(()) = cancel_rx.try_recv() {
             if mic.is_none() {
                 continue;
@@ -141,6 +193,7 @@ fn orchestrator(
             mic.take();
             let _ = fsm.handle(HotkeyEvent::Escape);
             let _ = rt_tx.send(RtCommand::Cancel);
+            hub.set_activity(DictationActivity::Idle);
             set_phase(&app, StatusState::Idle);
             update_shell(&app, |shell| {
                 shell.partial.clear();
@@ -162,58 +215,186 @@ fn orchestrator(
             Ok(ev) => ev,
             Err(_) => continue,
         };
-        let Some(hk) = map_hotkey(event, ptt_id, toggle_id) else { continue };
+        let Some(hk) = bindings.map_global(event) else { continue };
         let action = fsm.handle(hk);
-        match action {
-            HotkeyAction::Ignore => {}
-            HotkeyAction::StartRecording(mode) => {
-                let language = SettingsStore::for_app()
-                    .map(|s| s.load().language)
-                    .unwrap_or(LanguageMode::DEFAULT);
-                let _ = rt_tx.send(RtCommand::Start(language));
-                match open_mic(rt_tx.clone()) {
-                    Ok(stream) => {
-                        mic = Some(stream);
-                        escape_capture = EscapeCapture::install(cancel_tx.clone());
-                        let global_esc = is_trusted(false) && escape_capture.is_some();
-                        show_status(&app);
-                        set_recording(&app, mode, global_esc);
-                    }
-                    Err(err) => {
-                        show_error(&app, err);
-                        fsm.note_idle();
-                    }
-                }
-            }
-            HotkeyAction::StopRecordingCommit => {
-                if let Some(esc) = escape_capture.take() {
-                    drop(esc);
-                }
-                mic.take();
-                fsm.note_transcribing();
-                set_phase(&app, StatusState::Transcribing);
-                let (done_tx, done_rx) = mpsc::channel();
-                let _ = rt_tx.send(RtCommand::Stop(done_tx));
-                let text = done_rx.recv().unwrap_or_default();
-                fsm.note_pasting();
-                set_phase(&app, StatusState::Pasting);
-                finish_paste(&app, &mut fsm, text);
-            }
-            HotkeyAction::CancelRecording => {
-                if let Some(esc) = escape_capture.take() {
-                    drop(esc);
-                }
-                mic.take();
-                let _ = rt_tx.send(RtCommand::Cancel);
-                fsm.note_idle();
-                set_phase(&app, StatusState::Idle);
-            }
-            _ => {}
-        }
+        process_hotkey_action(
+            &app,
+            &hub,
+            &mut fsm,
+            &mut mic,
+            &mut escape_capture,
+            &rt_tx,
+            &cancel_tx,
+            action,
+        );
     }
 }
 
-fn finish_paste(app: &AppHandle, fsm: &mut HotkeyState, raw_text: String) {
+#[allow(clippy::too_many_arguments)]
+fn process_hotkey_action(
+    app: &AppHandle,
+    hub: &HotkeyHub,
+    fsm: &mut HotkeyState,
+    mic: &mut Option<cpal::Stream>,
+    escape_capture: &mut Option<EscapeCapture>,
+    rt_tx: &Sender<RtCommand>,
+    cancel_tx: &Sender<()>,
+    action: HotkeyAction,
+) {
+    match action {
+        HotkeyAction::Ignore => {}
+        HotkeyAction::StartRecording(mode) => {
+            hub.set_activity(DictationActivity::Active);
+            let language = SettingsStore::for_app()
+                .map(|s| s.load().language)
+                .unwrap_or(LanguageMode::DEFAULT);
+            let _ = rt_tx.send(RtCommand::Start(language));
+            match open_mic(rt_tx.clone()) {
+                Ok(stream) => {
+                    *mic = Some(stream);
+                    *escape_capture = EscapeCapture::install(cancel_tx.clone());
+                    let global_esc = is_trusted(false) && escape_capture.is_some();
+                    show_status(app);
+                    set_recording(app, mode, global_esc);
+                }
+                Err(err) => {
+                    hub.set_activity(DictationActivity::Idle);
+                    show_error(app, err);
+                    fsm.note_idle();
+                }
+            }
+        }
+        HotkeyAction::StopRecordingCommit => {
+            if let Some(esc) = escape_capture.take() {
+                drop(esc);
+            }
+            mic.take();
+            fsm.note_transcribing();
+            set_phase(app, StatusState::Transcribing);
+            let (done_tx, done_rx) = mpsc::channel();
+            let _ = rt_tx.send(RtCommand::Stop(done_tx));
+            let text = done_rx.recv().unwrap_or_default();
+            fsm.note_pasting();
+            set_phase(app, StatusState::Pasting);
+            finish_paste(app, hub, fsm, text);
+        }
+        HotkeyAction::CancelRecording => {
+            if let Some(esc) = escape_capture.take() {
+                drop(esc);
+            }
+            mic.take();
+            let _ = rt_tx.send(RtCommand::Cancel);
+            hub.set_activity(DictationActivity::Idle);
+            fsm.note_idle();
+            set_phase(app, StatusState::Idle);
+        }
+        _ => {}
+    }
+}
+
+fn show_shortcut_error(app: &AppHandle, err: &str) {
+    show_status(app);
+    update_shell(app, |shell| {
+        shell.status = StatusState::Error;
+        shell.error = Some(err.to_owned());
+    });
+    emit_refresh(app);
+}
+
+struct HotkeyBindings {
+    manager: GlobalHotKeyManager,
+    ptt_combo: Option<HotKey>,
+    toggle_combo: Option<HotKey>,
+    ptt_id: u32,
+    toggle_id: u32,
+    modifier_ptt: Option<ModifierPttMonitor>,
+    modifier_press: Option<ModifierPress>,
+    mod_tx: Option<Sender<HotkeyEvent>>,
+}
+
+impl HotkeyBindings {
+    fn new() -> HotkeyBindings {
+        HotkeyBindings {
+            manager: GlobalHotKeyManager::new().expect("hotkeys"),
+            ptt_combo: None,
+            toggle_combo: None,
+            ptt_id: 0,
+            toggle_id: 0,
+            modifier_ptt: None,
+            modifier_press: None,
+            mod_tx: None,
+        }
+    }
+
+    fn wire_modifier_channel(&mut self, tx: Sender<HotkeyEvent>) {
+        self.mod_tx = Some(tx);
+    }
+
+    fn pause(&mut self) {
+        self.unregister_all();
+    }
+
+    fn apply(&mut self, ptt: &Shortcut, toggle: &Shortcut) -> Result<(), String> {
+        self.unregister_all();
+        match ptt {
+            Shortcut::ModifierOnly(press) => {
+                self.modifier_press = Some(*press);
+                let tx = self
+                    .mod_tx
+                    .clone()
+                    .ok_or_else(|| "modifier channel missing".to_string())?;
+                self.modifier_ptt = Some(
+                    ModifierPttMonitor::start(*press, tx)
+                        .ok_or_else(|| "modifier push-to-talk unavailable".to_string())?,
+                );
+            }
+            Shortcut::Combo { .. } => {
+                let hotkey = hotkey_from_shortcut(ptt)?;
+                self.ptt_id = hotkey.id;
+                self.manager
+                    .register(hotkey)
+                    .map_err(|e| format!("push-to-talk: {e}"))?;
+                self.ptt_combo = Some(hotkey);
+            }
+        }
+        let toggle_key = hotkey_from_shortcut(toggle)?;
+        self.toggle_id = toggle_key.id;
+        self.manager
+            .register(toggle_key)
+            .map_err(|e| format!("toggle: {e}"))?;
+        self.toggle_combo = Some(toggle_key);
+        Ok(())
+    }
+
+    fn unregister_all(&mut self) {
+        if let Some(h) = self.ptt_combo.take() {
+            let _ = self.manager.unregister(h);
+        }
+        if let Some(h) = self.toggle_combo.take() {
+            let _ = self.manager.unregister(h);
+        }
+        self.modifier_ptt.take();
+        self.modifier_press = None;
+        self.ptt_id = 0;
+        self.toggle_id = 0;
+    }
+
+    fn map_global(&self, event: GlobalHotKeyEvent) -> Option<HotkeyEvent> {
+        map_hotkey(event, self.ptt_id, self.toggle_id)
+    }
+}
+
+pub(crate) fn hotkey_from_shortcut(shortcut: &Shortcut) -> Result<HotKey, String> {
+    match shortcut {
+        Shortcut::ModifierOnly(_) => Err("use modifier monitor".into()),
+        Shortcut::Combo { modifiers, key } => Ok(HotKey::new(
+            Some(shortcut_modifiers(modifiers)),
+            key_to_code(*key)?,
+        )),
+    }
+}
+
+fn finish_paste(app: &AppHandle, hub: &HotkeyHub, fsm: &mut HotkeyState, raw_text: String) {
     let settings = SettingsStore::for_app().map(|s| s.load()).unwrap_or_default();
     let settings_focused = app
         .webview_windows()
@@ -237,6 +418,7 @@ fn finish_paste(app: &AppHandle, fsm: &mut HotkeyState, raw_text: String) {
     });
     emit_refresh(app);
     fsm.note_idle();
+    hub.set_activity(DictationActivity::Idle);
 }
 
 fn map_hotkey(event: GlobalHotKeyEvent, ptt_id: u32, toggle_id: u32) -> Option<HotkeyEvent> {
@@ -275,16 +457,6 @@ fn open_mic(rt_tx: Sender<RtCommand>) -> Result<cpal::Stream, String> {
         .map_err(|e| e.to_string())?;
     stream.play().map_err(|e| e.to_string())?;
     Ok(stream)
-}
-
-fn shortcut_to_hotkey(shortcut: Shortcut) -> Result<HotKey, String> {
-    match shortcut {
-        Shortcut::ModifierOnly(_) => Err("modifier-only shortcut not registered yet".into()),
-        Shortcut::Combo { modifiers, key } => Ok(HotKey::new(
-            Some(shortcut_modifiers(&modifiers)),
-            key_to_code(key)?,
-        )),
-    }
 }
 
 fn shortcut_modifiers(modifiers: &[ModifierPress]) -> Modifiers {
