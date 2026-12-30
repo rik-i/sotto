@@ -1,0 +1,345 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent,
+};
+
+use sotto_core::instance::{InstanceCommand, InstanceServer};
+use sotto_core::language::{Language, LanguageMode};
+use sotto_core::paths;
+use sotto_core::settings::{Settings, SettingsStore, UiLanguage};
+use sotto_core::strings::{self, text};
+
+const STATUS_WINDOW: &str = "status";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[allow(dead_code)]
+enum StatusState {
+    Idle,
+    Recording,
+    Transcribing,
+    Pasting,
+    Downloading,
+    Verifying,
+    Loading,
+    Error,
+}
+
+impl StatusState {
+    fn key(self) -> &'static str {
+        match self {
+            StatusState::Idle => "status.state.idle",
+            StatusState::Recording => "status.state.recording",
+            StatusState::Transcribing => "status.state.transcribing",
+            StatusState::Pasting => "status.state.pasting",
+            StatusState::Downloading => "status.state.downloading",
+            StatusState::Verifying => "status.state.verifying",
+            StatusState::Loading => "status.state.loading",
+            StatusState::Error => "status.state.error",
+        }
+    }
+}
+
+struct ShellState {
+    ui_language: UiLanguage,
+    recognition_language: LanguageMode,
+    status: StatusState,
+    partial: String,
+    error: Option<String>,
+    tray_available: bool,
+    status_closable: bool,
+}
+
+impl ShellState {
+    fn from_settings(settings: &Settings) -> ShellState {
+        ShellState {
+            ui_language: settings.ui_language,
+            recognition_language: settings.language,
+            status: StatusState::Idle,
+            partial: String::new(),
+            error: None,
+            tray_available: true,
+            status_closable: true,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct StatusView {
+    catalog: std::collections::BTreeMap<String, String>,
+    state: StatusState,
+    state_key: &'static str,
+    language_label: String,
+    partial_display: String,
+    error: Option<String>,
+    status_closable: bool,
+}
+
+fn language_label(lang: UiLanguage, mode: LanguageMode) -> String {
+    let key = match mode {
+        LanguageMode::Auto => "language.auto",
+        LanguageMode::Fixed(Language::Ru) => "language.ru",
+        LanguageMode::Fixed(Language::En) => "language.en",
+        LanguageMode::Fixed(Language::Uk) => "language.uk",
+    };
+    text(lang, key).to_owned()
+}
+
+fn build_status_view(state: &ShellState) -> StatusView {
+    let lang = state.ui_language;
+    let partial_display = if state.partial.trim().is_empty() {
+        text(lang, "status.partial.empty").to_owned()
+    } else {
+        state.partial.clone()
+    };
+    StatusView {
+        catalog: strings::catalog(lang),
+        state: state.status,
+        state_key: state.status.key(),
+        language_label: language_label(lang, state.recognition_language),
+        partial_display,
+        error: state.error.clone(),
+        status_closable: state.status_closable,
+    }
+}
+
+fn ensure_app_dirs() {
+    let Some(data) = paths::app_data_dir() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&data);
+    if let Some(logs) = paths::logs_dir() {
+        let _ = std::fs::create_dir_all(&logs);
+    }
+}
+
+fn is_first_launch() -> bool {
+    paths::first_launch_marker_path().is_none_or(|p| !p.exists())
+}
+
+fn mark_first_launch_done() {
+    if let Some(marker) = paths::first_launch_marker_path() {
+        if let Some(parent) = marker.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(marker, b"1");
+    }
+}
+
+fn show_status_without_focus(window: &WebviewWindow) {
+    let _ = window.set_focusable(false);
+    let _ = window.show();
+    let _ = window.emit("status-refresh", ());
+}
+
+fn show_status(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(STATUS_WINDOW) else {
+        return;
+    };
+    show_status_without_focus(&window);
+}
+
+fn rebuild_tray(app: &AppHandle, ui_language: UiLanguage) -> tauri::Result<()> {
+    let show = MenuItem::with_id(
+        app,
+        "show_status",
+        text(ui_language, "tray.show_status"),
+        true,
+        None::<&str>,
+    )?;
+    let settings = MenuItem::with_id(
+        app,
+        "settings",
+        text(ui_language, "tray.settings"),
+        true,
+        None::<&str>,
+    )?;
+    let quit = MenuItem::with_id(
+        app,
+        "quit",
+        text(ui_language, "tray.quit"),
+        true,
+        None::<&str>,
+    )?;
+    let menu = Menu::with_items(app, &[&show, &settings, &quit])?;
+
+    if let Some(tray) = app.tray_by_id("main") {
+        tray.set_menu(Some(menu))?;
+        tray.set_tooltip(Some(text(ui_language, "app.name")))?;
+        return Ok(());
+    }
+
+    let icon = app
+        .default_window_icon()
+        .ok_or_else(|| tauri::Error::AssetNotFound("icon".into()))?
+        .clone();
+
+    TrayIconBuilder::with_id("main")
+        .icon(icon)
+        .tooltip(text(ui_language, "app.name"))
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "show_status" => show_status(app),
+            "settings" => {
+                log::info!("tray settings selected (window not implemented yet)");
+            }
+            "quit" => request_quit(app),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: tauri::tray::MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_status(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
+fn request_quit(app: &AppHandle) {
+    let quitting = app.state::<Quitting>();
+    quitting.0.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
+
+#[tauri::command]
+fn get_status_view(shell: State<'_, Mutex<ShellState>>) -> StatusView {
+    build_status_view(&shell.lock().expect("shell state lock"))
+}
+
+#[tauri::command]
+fn open_settings_placeholder() {
+    log::info!("settings window is not implemented in this ticket");
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    request_quit(&app);
+}
+
+struct Quitting(pub AtomicBool);
+
+pub fn run(instance: InstanceServer) {
+    ensure_app_dirs();
+
+    let settings = SettingsStore::for_app()
+        .map(|store| store.load())
+        .unwrap_or_default();
+    let first_launch = is_first_launch();
+    let shell = ShellState::from_settings(&settings);
+
+    let instance = Arc::new(Mutex::new(instance));
+
+    tauri::Builder::default()
+        .plugin(
+            tauri_plugin_log::Builder::default()
+                .level(if cfg!(debug_assertions) {
+                    log::LevelFilter::Debug
+                } else {
+                    log::LevelFilter::Info
+                })
+                .build(),
+        )
+        .manage(Mutex::new(shell))
+        .manage(Arc::clone(&instance))
+        .manage(Quitting(AtomicBool::new(false)))
+        .invoke_handler(tauri::generate_handler![
+            get_status_view,
+            open_settings_placeholder,
+            quit_app
+        ])
+        .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            let tray_result = rebuild_tray(app.handle(), settings.ui_language);
+            let tray_available = tray_result.is_ok();
+            if let Err(err) = tray_result {
+                log::warn!("system tray unavailable: {err}");
+            }
+
+            {
+                let shell_state = app.state::<Mutex<ShellState>>();
+                let mut shell = shell_state.lock().expect("shell");
+                shell.tray_available = tray_available;
+                shell.status_closable = tray_available;
+            }
+
+            if let Some(window) = app.get_webview_window(STATUS_WINDOW) {
+                let _ = window.set_focusable(false);
+            }
+
+            let show_on_start = first_launch || !tray_available;
+            if show_on_start {
+                show_status(app.handle());
+                if first_launch {
+                    mark_first_launch_done();
+                }
+            }
+
+            let app_handle = app.handle().clone();
+            let server = Arc::clone(&instance);
+            std::thread::Builder::new()
+                .name("sotto-instance-dispatch".to_owned())
+                .spawn(move || {
+                    loop {
+                        let command = {
+                            let guard = server.lock().expect("instance lock");
+                            guard.commands().recv_timeout(Duration::from_millis(400))
+                        };
+                        let Ok(command) = command else { continue };
+                        let runner = app_handle.clone();
+                        let target = app_handle.clone();
+                        let _ = runner.run_on_main_thread(move || {
+                            match command {
+                                InstanceCommand::ShowStatus => show_status(&target),
+                                other => {
+                                    log::debug!("ignored instance command {other} (not wired yet)");
+                                }
+                            }
+                        });
+                    }
+                })
+                .expect("spawn instance dispatcher");
+
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() != STATUS_WINDOW {
+                return;
+            }
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let closable = window
+                    .app_handle()
+                    .state::<Mutex<ShellState>>()
+                    .lock()
+                    .map(|s| s.status_closable)
+                    .unwrap_or(true);
+                if closable {
+                    let _ = window.hide();
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let RunEvent::ExitRequested { api, code, .. } = event {
+                let quitting = app.state::<Quitting>();
+                if !quitting.0.load(Ordering::SeqCst) && code.is_none() {
+                    api.prevent_exit();
+                }
+            }
+        });
+}

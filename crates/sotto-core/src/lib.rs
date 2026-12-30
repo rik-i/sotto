@@ -4,11 +4,13 @@
 //! language settings, the recognition seam (audio in, committed transcript out), a minimal
 //! WAV reader for fixtures and the dev CLI, and the app data directory layout.
 
+pub mod instance;
 pub mod language;
 pub mod paths;
 pub mod recognition;
 pub mod settings;
 pub mod shortcut;
+pub mod strings;
 pub mod wav;
 
 pub use language::{Language, LanguageError, LanguageMode, resolve_auto_language};

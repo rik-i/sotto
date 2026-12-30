@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sotto Status</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="panel">
+      <header>
+        <h1 id="title"></h1>
+        <p id="state" class="state state-idle"></p>
+      </header>
+      <section class="row">
+        <span id="language-label" class="label"></span>
+        <span id="language-value"></span>
+      </section>
+      <section class="partial">
+        <span id="partial-label" class="label"></span>
+        <p id="partial-text" class="partial-text"></p>
+      </section>
+      <p id="error-text" class="error" hidden></p>
+      <footer class="actions">
+        <button type="button" id="btn-settings"></button>
+        <button type="button" id="btn-quit" class="secondary"></button>
+      </footer>
+    </main>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

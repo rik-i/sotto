@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Sotto status window and tray",
+  "windows": ["status"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-close",
+    "core:window:allow-set-focus",
+    "core:window:allow-set-focusable",
+    "core:window:allow-is-visible",
+    "core:tray:default",
+    "core:menu:default",
+    "core:event:allow-listen",
+    "core:event:allow-emit"
+  ]
+}

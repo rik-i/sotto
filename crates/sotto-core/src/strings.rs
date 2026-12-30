@@ -1,0 +1,145 @@
+//! The single string catalog for every UI string in the app.
+//!
+//! Each entry has an English and a Russian string. English is the default and the
+//! fallback: a key missing from the Russian table at runtime returns the English string,
+//! and the catalog test fails so the missing translation is fixed in the source.
+
+use std::collections::BTreeMap;
+
+use crate::settings::UiLanguage;
+
+/// English strings: the source table that defines every key.
+pub const EN: &[(&str, &str)] = &[
+    ("app.name", "Sotto"),
+    ("tray.show_status", "Show status window"),
+    ("tray.settings", "Settings"),
+    ("tray.quit", "Quit"),
+    ("status.title", "Sotto Status"),
+    ("status.state.idle", "Idle"),
+    ("status.state.recording", "Recording"),
+    ("status.state.transcribing", "Transcribing"),
+    ("status.state.pasting", "Pasting"),
+    ("status.state.downloading", "Downloading models"),
+    ("status.state.verifying", "Verifying models"),
+    ("status.state.loading", "Loading models"),
+    ("status.state.error", "Error"),
+    ("status.language", "Language"),
+    ("status.partial", "Partial text"),
+    ("status.partial.empty", "No partial text yet"),
+    ("status.error", "Error"),
+    ("status.settings", "Settings"),
+    ("status.quit", "Quit"),
+    ("language.ru", "Russian"),
+    ("language.en", "English"),
+    ("language.uk", "Ukrainian"),
+    ("language.auto", "Automatic"),
+];
+
+/// Russian strings; must cover every key in [`EN`] (checked by a test).
+pub const RU: &[(&str, &str)] = &[
+    ("app.name", "Sotto"),
+    ("tray.show_status", "Показать окно состояния"),
+    ("tray.settings", "Настройки"),
+    ("tray.quit", "Выйти"),
+    ("status.title", "Sotto — состояние"),
+    ("status.state.idle", "Ожидание"),
+    ("status.state.recording", "Запись"),
+    ("status.state.transcribing", "Распознавание"),
+    ("status.state.pasting", "Вставка"),
+    ("status.state.downloading", "Загрузка моделей"),
+    ("status.state.verifying", "Проверка моделей"),
+    ("status.state.loading", "Загрузка модели"),
+    ("status.state.error", "Ошибка"),
+    ("status.language", "Язык"),
+    ("status.partial", "Распознанный текст"),
+    ("status.partial.empty", "Текста пока нет"),
+    ("status.error", "Ошибка"),
+    ("status.settings", "Настройки"),
+    ("status.quit", "Выйти"),
+    ("language.ru", "Русский"),
+    ("language.en", "Английский"),
+    ("language.uk", "Украинский"),
+    ("language.auto", "Автоматически"),
+];
+
+/// The table for a language.
+pub fn table(lang: UiLanguage) -> &'static [(&'static str, &'static str)] {
+    match lang {
+        UiLanguage::En => EN,
+        UiLanguage::Ru => RU,
+    }
+}
+
+/// Looks up a key in a language, falling back to English; `None` only if the key does
+/// not exist in English either.
+pub fn get(lang: UiLanguage, key: &str) -> Option<&'static str> {
+    table(lang)
+        .iter()
+        .chain(EN.iter())
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| *v)
+}
+
+/// Looks up a key in a language; an unknown key returns the key itself so a missing
+/// string is visible instead of blank.
+pub fn text(lang: UiLanguage, key: &str) -> &str {
+    get(lang, key).unwrap_or(key)
+}
+
+/// Every English key resolved for a language, for handing to the frontend in one map.
+pub fn catalog(lang: UiLanguage) -> BTreeMap<String, String> {
+    EN.iter()
+        .map(|(key, _)| ((*key).to_owned(), text(lang, key).to_owned()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_key_exists_in_both_languages_and_no_string_is_empty() {
+        for (key, value) in EN {
+            assert!(!key.is_empty(), "empty key");
+            assert!(!value.trim().is_empty(), "English string for {key:?} is empty");
+            let ru = RU
+                .iter()
+                .find(|(k, _)| k == key)
+                .unwrap_or_else(|| panic!("missing ru entry for {key:?}"));
+            assert!(!ru.1.trim().is_empty(), "Russian string for {key:?} is empty");
+        }
+        for (key, _) in RU {
+            assert!(
+                EN.iter().any(|(k, _)| k == key),
+                "ru entry {key:?} has no English source key"
+            );
+        }
+    }
+
+    #[test]
+    fn keys_are_unique_in_each_table() {
+        for table in [EN, RU] {
+            let mut seen = std::collections::BTreeSet::new();
+            for (key, _) in table {
+                assert!(seen.insert(*key), "duplicate key {key:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn lookup_returns_the_language_string_and_falls_back_to_english() {
+        assert_eq!(text(UiLanguage::En, "tray.quit"), "Quit");
+        assert_eq!(text(UiLanguage::Ru, "tray.quit"), "Выйти");
+        assert_eq!(get(UiLanguage::Ru, "no.such.key"), None);
+        assert_eq!(text(UiLanguage::Ru, "no.such.key"), "no.such.key");
+    }
+
+    #[test]
+    fn catalog_covers_every_english_key() {
+        let ru = catalog(UiLanguage::Ru);
+        assert_eq!(ru.len(), EN.len());
+        assert_eq!(ru["tray.settings"], "Настройки");
+        let en = catalog(UiLanguage::En);
+        assert_eq!(en["tray.settings"], "Settings");
+    }
+}
