@@ -20,6 +20,7 @@ use crate::macos::accessibility::is_trusted;
 use crate::macos::escape::EscapeCapture;
 use crate::macos::modifier_ptt::ModifierPttMonitor;
 use crate::macos::paste::{paste_transcript, PasteResult};
+use crate::macos::sound::{play_record_start_if_enabled, play_record_stop_if_enabled};
 use crate::models_worker::RecognizerSlot;
 use crate::{show_status, DictationCancel, ShellState, StatusState, STATUS_WINDOW};
 use sotto_core::strings::text;
@@ -253,6 +254,7 @@ fn process_hotkey_action(
                     *mic = Some(stream);
                     *escape_capture = EscapeCapture::install(cancel_tx.clone());
                     let global_esc = is_trusted(false) && escape_capture.is_some();
+                    play_record_start_if_enabled();
                     show_status(app);
                     set_recording(app, mode, global_esc);
                 }
@@ -268,6 +270,7 @@ fn process_hotkey_action(
                 drop(esc);
             }
             mic.take();
+            play_record_stop_if_enabled();
             fsm.note_transcribing();
             set_phase(app, StatusState::Transcribing);
             let (done_tx, done_rx) = mpsc::channel();
