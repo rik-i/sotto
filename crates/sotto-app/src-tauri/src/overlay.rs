@@ -1,5 +1,3 @@
-#![cfg(target_os = "macos")]
-
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -8,7 +6,7 @@ use sotto_core::settings::SettingsStore;
 use sotto_core::overlay_spectrum::SpectrumSmoother;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-use crate::macos::overlay_place::position_overlay_bottom_center;
+use crate::overlay_place::position_overlay_bottom_center;
 
 pub const OVERLAY_WINDOW: &str = "overlay";
 

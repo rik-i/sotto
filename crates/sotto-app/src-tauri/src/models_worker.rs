@@ -98,7 +98,6 @@ fn finish_sync(app: &AppHandle, result: Result<Recognizer, ModelSyncError>) {
                 shell.partial.clear();
             });
             if !DICTATION_STARTED.swap(true, Ordering::SeqCst) {
-                #[cfg(target_os = "macos")]
                 crate::dictation::start(app);
             }
             run_cold_start_commands(app);
@@ -150,7 +149,6 @@ fn format_bytes(n: u64) -> String {
     }
 }
 
-#[cfg(target_os = "macos")]
 fn run_cold_start_commands(app: &AppHandle) {
     let flags = app.state::<launch::ColdStartFlags>();
     if flags.take_pending_toggle() {
@@ -160,9 +158,6 @@ fn run_cold_start_commands(app: &AppHandle) {
         let _ = crate::paste_last::paste_last_transcript(app);
     }
 }
-
-#[cfg(not(target_os = "macos"))]
-fn run_cold_start_commands(_app: &AppHandle) {}
 
 fn set_shell(app: &AppHandle, update: impl FnOnce(&mut ShellState)) {
     let state = app.state::<Mutex<ShellState>>();

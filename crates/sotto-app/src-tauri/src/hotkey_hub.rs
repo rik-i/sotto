@@ -95,7 +95,7 @@ pub(crate) fn probe_combo_registration(shortcut: &Shortcut) -> Result<(), String
             let manager = PROBE_MANAGER.get_or_init(|| {
                 global_hotkey::GlobalHotKeyManager::new().expect("probe hotkey manager")
             });
-            let hotkey = super::dictation::hotkey_from_shortcut(shortcut)?;
+            let hotkey = crate::hotkeys::hotkey_from_shortcut(shortcut)?;
             manager.register(hotkey).map_err(|e| e.to_string())?;
             let _ = manager.unregister(hotkey);
             Ok(())

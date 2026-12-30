@@ -8,14 +8,7 @@ use sotto_core::settings::Settings;
 
 use super::accessibility::{is_trusted, send_cmd_v};
 
-#[derive(Debug)]
-pub enum PasteResult {
-    Nothing,
-    Pasted,
-    SkippedAppFocused,
-    LeftOnClipboard,
-    Blocked(String),
-}
+use crate::paste_types::PasteResult;
 
 pub fn paste_transcript(
     raw_text: &str,

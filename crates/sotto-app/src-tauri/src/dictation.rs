@@ -1,34 +1,31 @@
-#![cfg(target_os = "macos")]
-
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use global_hotkey::hotkey::{Code, HotKey, Modifiers};
-use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use global_hotkey::hotkey::HotKey;
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager};
 use sotto_core::hotkey::{HotkeyAction, HotkeyEvent, HotkeyState, RecordingMode};
 use sotto_core::language::LanguageMode;
 use sotto_core::recognition::Recognizer;
 use sotto_core::postprocess::postprocess;
 use sotto_core::settings::SettingsStore;
-use sotto_core::shortcut::{Key, Modifier, ModifierPress, Shortcut};
+use sotto_core::shortcut::{ModifierPress, Shortcut};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::audio_devices::{open_mic_stream, resolve_input_device};
 use crate::hotkey_hub::{DictationActivity, HotkeyHub, HotkeyHubMsg};
-use crate::macos::accessibility::is_trusted;
-use crate::macos::escape::EscapeCapture;
-use crate::macos::modifier_ptt::ModifierPttMonitor;
-use crate::macos::paste::{paste_transcript, PasteResult};
-use crate::macos::sound::{play_record_start_if_enabled, play_record_stop_if_enabled};
+use crate::hotkeys::{hotkey_from_shortcut, map_hotkey};
+use crate::platform::{
+    global_escape_active, overlay_supported, paste_transcript, play_record_start_if_enabled,
+    play_record_stop_if_enabled, EscapeCapture, ModifierPttMonitor, PasteResult,
+};
 use crate::overlay::{
     hide_after_delay, hide_immediate, set_processing, show_recording, OverlayRuntime,
 };
 use crate::models_worker::RecognizerSlot;
 use crate::tray_state::LastTranscript;
 use crate::{show_status, DictationCancel, ShellState, StatusState, STATUS_WINDOW};
-#[cfg(target_os = "macos")]
 use crate::tray_menu::sync_tray_from_app;
 use sotto_core::strings::text;
 
@@ -132,7 +129,8 @@ fn orchestrator(
     cancel_tx: Sender<()>,
     hub_rx: Receiver<HotkeyHubMsg>,
 ) {
-    let _ = is_trusted(true);
+    #[cfg(target_os = "macos")]
+    let _ = crate::macos::accessibility::is_trusted(true);
     let hub = app.state::<HotkeyHub>();
     let mut bindings = HotkeyBindings::new();
     if let Err(err) = bindings.apply(&ptt, &toggle) {
@@ -307,9 +305,11 @@ fn process_hotkey_action(
                 Ok(stream) => {
                     *mic = Some(stream);
                     *escape_capture = EscapeCapture::install(cancel_tx.clone());
-                    let global_esc = is_trusted(false) && escape_capture.is_some();
+                    let global_esc = global_escape_active(escape_capture);
                     play_record_start_if_enabled();
-                    show_recording(app, overlay_runtime, language);
+                    if overlay_supported() {
+                        show_recording(app, overlay_runtime, language);
+                    }
                     show_status(app);
                     set_recording(app, mode, global_esc);
                 }
@@ -443,16 +443,6 @@ impl HotkeyBindings {
     }
 }
 
-pub(crate) fn hotkey_from_shortcut(shortcut: &Shortcut) -> Result<HotKey, String> {
-    match shortcut {
-        Shortcut::ModifierOnly(_) => Err("use modifier monitor".into()),
-        Shortcut::Combo { modifiers, key } => Ok(HotKey::new(
-            Some(shortcut_modifiers(modifiers)),
-            key_to_code(*key)?,
-        )),
-    }
-}
-
 fn finish_paste(
     app: &AppHandle,
     hub: &HotkeyHub,
@@ -491,20 +481,6 @@ fn finish_paste(
     hide_after_delay(app.clone(), overlay_runtime);
 }
 
-fn map_hotkey(event: GlobalHotKeyEvent, ptt_id: u32, toggle_id: u32) -> Option<HotkeyEvent> {
-    match event.id {
-        id if id == ptt_id => Some(match event.state {
-            HotKeyState::Pressed => HotkeyEvent::PushToTalkPress,
-            HotKeyState::Released => HotkeyEvent::PushToTalkRelease,
-        }),
-        id if id == toggle_id => Some(match event.state {
-            HotKeyState::Pressed => HotkeyEvent::TogglePress,
-            HotKeyState::Released => HotkeyEvent::ToggleRelease,
-        }),
-        _ => None,
-    }
-}
-
 fn open_mic(rt_tx: Sender<RtCommand>, overlay_tx: Sender<Vec<f32>>) -> Result<cpal::Stream, String> {
     let settings = SettingsStore::for_app()
         .map(|s| s.load())
@@ -513,55 +489,6 @@ fn open_mic(rt_tx: Sender<RtCommand>, overlay_tx: Sender<Vec<f32>>) -> Result<cp
     open_mic_stream(device, move |chunk| {
         let _ = rt_tx.send(RtCommand::Audio(chunk.to_vec()));
         let _ = overlay_tx.send(chunk.to_vec());
-    })
-}
-
-fn shortcut_modifiers(modifiers: &[ModifierPress]) -> Modifiers {
-    let mut out = Modifiers::empty();
-    for press in modifiers {
-        match press.modifier {
-            Modifier::Ctrl => out |= Modifiers::CONTROL,
-            Modifier::Alt | Modifier::Option => out |= Modifiers::ALT,
-            Modifier::Shift => out |= Modifiers::SHIFT,
-            Modifier::Cmd => out |= Modifiers::SUPER,
-        }
-    }
-    out
-}
-
-fn key_to_code(key: Key) -> Result<Code, String> {
-    Ok(match key {
-        Key::Space => Code::Space,
-        Key::Letter(c) => match c.to_ascii_lowercase() {
-            'a' => Code::KeyA,
-            'b' => Code::KeyB,
-            'c' => Code::KeyC,
-            'd' => Code::KeyD,
-            'e' => Code::KeyE,
-            'f' => Code::KeyF,
-            'g' => Code::KeyG,
-            'h' => Code::KeyH,
-            'i' => Code::KeyI,
-            'j' => Code::KeyJ,
-            'k' => Code::KeyK,
-            'l' => Code::KeyL,
-            'm' => Code::KeyM,
-            'n' => Code::KeyN,
-            'o' => Code::KeyO,
-            'p' => Code::KeyP,
-            'q' => Code::KeyQ,
-            'r' => Code::KeyR,
-            's' => Code::KeyS,
-            't' => Code::KeyT,
-            'u' => Code::KeyU,
-            'v' => Code::KeyV,
-            'w' => Code::KeyW,
-            'x' => Code::KeyX,
-            'y' => Code::KeyY,
-            'z' => Code::KeyZ,
-            _ => return Err(format!("unsupported key {c}")),
-        },
-        other => return Err(format!("unsupported key {other:?}")),
     })
 }
 
@@ -593,7 +520,6 @@ fn set_phase(app: &AppHandle, status: StatusState) {
 
 fn show_error(app: &AppHandle, message: String) {
     crate::shell_report::enter_error(app, message, false);
-    #[cfg(target_os = "macos")]
     sync_tray_from_app(app);
 }
 
@@ -606,6 +532,5 @@ fn emit_refresh(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(STATUS_WINDOW) {
         let _ = window.emit("status-refresh", ());
     }
-    #[cfg(target_os = "macos")]
     sync_tray_from_app(app);
 }

@@ -55,6 +55,10 @@ pub const EN: &[(&str, &str)] = &[
     ("settings.autostart", "Start Sotto at login"),
     ("settings.open_logs", "Open logs folder"),
     ("notification.error.title", "Sotto"),
+    (
+        "status.wayland.hotkeys",
+        "Wayland: global shortcuts may be unavailable. Bind `sotto --toggle` and `sotto --cancel` in your desktop shortcut settings, or use a portal with GlobalShortcuts.",
+    ),
     ("status.escape.local_only", "Escape cancels recording only while this settings window is focused until Accessibility is granted."),
     ("status.settings", "Settings"),
     ("status.retry", "Retry"),
@@ -112,6 +116,10 @@ pub const RU: &[(&str, &str)] = &[
     ("settings.autostart", "Запускать Sotto при входе в систему"),
     ("settings.open_logs", "Открыть папку логов"),
     ("notification.error.title", "Sotto"),
+    (
+        "status.wayland.hotkeys",
+        "Wayland: глобальные шорткаты могут быть недоступны. Назначьте `sotto --toggle` и `sotto --cancel` в ярлыках рабочего стола или используйте портал GlobalShortcuts.",
+    ),
     ("status.escape.local_only", "Esc отменяет запись только пока открыты настройки, пока не выдан доступ Универсального доступа."),
     ("status.settings", "Настройки"),
     ("status.retry", "Повторить"),

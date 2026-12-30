@@ -1,9 +1,7 @@
-#![cfg(target_os = "macos")]
-
 use sotto_core::settings::SettingsStore;
 use tauri::{AppHandle, Manager};
 
-use crate::macos::paste::{paste_transcript, PasteResult};
+use crate::platform::{paste_transcript, PasteResult};
 use crate::tray_state::LastTranscript;
 use crate::{show_status, ShellState, StatusState, STATUS_WINDOW};
 

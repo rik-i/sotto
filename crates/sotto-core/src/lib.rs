@@ -9,6 +9,7 @@ pub mod overlay_spectrum;
 pub mod instance;
 pub mod models;
 pub mod language;
+pub mod linux_tools;
 pub mod paste;
 pub mod postprocess;
 pub mod resample;

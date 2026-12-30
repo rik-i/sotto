@@ -4,20 +4,9 @@ use serde::{Deserialize, Serialize};
 use sotto_core::language::LanguageMode;
 use sotto_core::settings::{Replacement, Settings, SettingsStore, UiLanguage};
 
-#[cfg(target_os = "macos")]
 use crate::audio_devices::{device_fallback_note, list_input_devices};
 use sotto_core::strings::{self, text};
 use tauri::{AppHandle, Emitter, Manager, State};
-
-#[cfg(not(target_os = "macos"))]
-#[tauri::command]
-pub(crate) fn start_input_level_meter(_input_device: Option<String>) -> Result<(), String> {
-    Ok(())
-}
-
-#[cfg(not(target_os = "macos"))]
-#[tauri::command]
-pub(crate) fn stop_input_level_meter() {}
 
 use crate::{rebuild_tray, refresh_all_windows, ShellState, SETTINGS_WINDOW};
 
@@ -152,32 +141,19 @@ fn build_editor(shell: &ShellState, settings: &Settings, message: Option<String>
         push_to_talk_shortcut: settings.push_to_talk_shortcut.to_string(),
         toggle_shortcut: settings.toggle_shortcut.to_string(),
         input_device: settings.input_device.clone(),
-        input_devices: {
-            #[cfg(target_os = "macos")]
-            {
-                list_input_devices()
-                    .into_iter()
-                    .map(|d| InputDeviceInfo {
-                        id: d.id,
-                        name: d.name,
-                        is_default: d.is_default,
-                    })
-                    .collect()
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                Vec::new()
-            }
-        },
-        #[cfg(target_os = "macos")]
+        input_devices: list_input_devices()
+            .into_iter()
+            .map(|d| InputDeviceInfo {
+                id: d.id,
+                name: d.name,
+                is_default: d.is_default,
+            })
+            .collect(),
         input_device_note: device_fallback_note(settings),
-        #[cfg(not(target_os = "macos"))]
-        input_device_note: None,
         message,
     }
 }
 
-#[cfg(target_os = "macos")]
 #[tauri::command]
 pub(crate) fn start_input_level_meter(
     app: AppHandle,
@@ -200,7 +176,6 @@ pub(crate) fn start_input_level_meter(
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
 #[tauri::command]
 pub(crate) fn stop_input_level_meter(
     slot: State<'_, crate::audio_devices::LevelMeterSlot>,

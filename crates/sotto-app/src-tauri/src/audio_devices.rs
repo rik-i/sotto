@@ -1,5 +1,3 @@
-#![cfg(target_os = "macos")]
-
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 

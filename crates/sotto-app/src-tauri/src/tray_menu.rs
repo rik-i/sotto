@@ -1,5 +1,3 @@
-#![cfg(target_os = "macos")]
-
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, Submenu};
 use tauri::{AppHandle, Manager};
 

@@ -23,23 +23,24 @@ mod models_worker;
 mod notify;
 mod settings_window;
 mod shell_report;
-#[cfg(target_os = "macos")]
 mod hotkey_hub;
-#[cfg(target_os = "macos")]
+mod hotkeys;
 mod shortcut_capture;
-#[cfg(target_os = "macos")]
 mod audio_devices;
-#[cfg(target_os = "macos")]
 mod overlay;
-#[cfg(target_os = "macos")]
+mod overlay_place;
 mod paste_last;
-#[cfg(target_os = "macos")]
+mod paste_types;
+mod platform;
 mod tray_menu;
 mod tray_state;
-#[cfg(target_os = "macos")]
 mod dictation;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod linux;
 
 pub(crate) const STATUS_WINDOW: &str = "status";
 pub(crate) const SETTINGS_WINDOW: &str = "settings";
@@ -207,7 +208,6 @@ pub(crate) fn show_status(app: &AppHandle) {
 pub(crate) fn rebuild_tray(app: &AppHandle, ui_language: UiLanguage) -> tauri::Result<()> {
     let _ = ui_language;
     if app.tray_by_id("main").is_some() {
-        #[cfg(target_os = "macos")]
         tray_menu::sync_tray_from_app(app);
         return Ok(());
     }
@@ -226,13 +226,7 @@ pub(crate) fn rebuild_tray(app: &AppHandle, ui_language: UiLanguage) -> tauri::R
         .tooltip(text(ui, "app.name"))
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| {
-            #[cfg(target_os = "macos")]
             tray_menu::handle_tray_event(app, event.id().as_ref());
-            #[cfg(not(target_os = "macos"))]
-            match event.id().as_ref() {
-                "quit" => request_quit(app),
-                _ => {}
-            }
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
@@ -245,7 +239,6 @@ pub(crate) fn rebuild_tray(app: &AppHandle, ui_language: UiLanguage) -> tauri::R
             }
         })
         .build(app)?;
-    #[cfg(target_os = "macos")]
     tray_menu::sync_tray_from_app(app);
     Ok(())
 }
@@ -287,21 +280,14 @@ fn retry_models(app: AppHandle) {
 fn dispatch_instance_command(app: &AppHandle, command: InstanceCommand) {
     match command {
         InstanceCommand::ShowStatus => show_status(app),
-        #[cfg(target_os = "macos")]
         InstanceCommand::Toggle => app
             .state::<crate::hotkey_hub::HotkeyHub>()
             .send(crate::hotkey_hub::HotkeyHubMsg::TrayToggle),
-        #[cfg(target_os = "macos")]
         InstanceCommand::Cancel => app
             .state::<crate::hotkey_hub::HotkeyHub>()
             .send(crate::hotkey_hub::HotkeyHubMsg::TrayCancel),
-        #[cfg(target_os = "macos")]
         InstanceCommand::PasteLast => {
             let _ = crate::paste_last::paste_last_transcript(app);
-        }
-        #[cfg(not(target_os = "macos"))]
-        InstanceCommand::Toggle | InstanceCommand::Cancel | InstanceCommand::PasteLast => {
-            log::debug!("instance command {command} ignored on this platform");
         }
     }
 }
@@ -338,8 +324,8 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
         .manage(tray_state::LastTranscript(std::sync::Mutex::new(None)))
         .manage(cold_flags);
 
-    #[cfg(target_os = "macos")]
-    let builder = builder.manage(crate::audio_devices::LevelMeterSlot(std::sync::Mutex::new(None)));
+    let builder =
+        builder.manage(crate::audio_devices::LevelMeterSlot(std::sync::Mutex::new(None)));
 
     builder
         .invoke_handler(tauri::generate_handler![
@@ -379,11 +365,19 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
                 let _ = window.set_focusable(false);
             }
 
-            #[cfg(target_os = "macos")]
-            if let Some(window) = app.get_webview_window(overlay::OVERLAY_WINDOW) {
+            if platform::overlay_supported()
+                && let Some(window) = app.get_webview_window(overlay::OVERLAY_WINDOW)
+            {
                 let _ = window.set_ignore_cursor_events(true);
                 let _ = window.set_always_on_top(true);
                 let _ = window.set_focusable(false);
+            }
+
+            #[cfg(all(unix, not(target_os = "macos")))]
+            if let Some(key) = platform::wayland_hotkey_notice() {
+                let notice = text(settings.ui_language, key).to_owned();
+                let shell_state = app.state::<Mutex<ShellState>>();
+                shell_state.lock().expect("shell").notice = Some(notice);
             }
 
             autostart::sync_autostart_from_settings(app.handle());
