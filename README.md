@@ -22,6 +22,8 @@ Speech recognition uses the TinyASR library and models pinned to one mainline co
 - Model files, raw URLs under
   `https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/`:
 
+The app and `sotto-core` read the same table from [`models/manifest.json`](models/manifest.json).
+
 | File | Unpacked size | Unpacked SHA-256 |
 |------|---------------|------------------|
 | `en-ru-uk.tzf` | 38257705 | `78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69` |

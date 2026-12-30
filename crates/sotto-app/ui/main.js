@@ -16,6 +16,14 @@ async function refresh() {
     view.catalog["status.settings"];
   document.getElementById("btn-quit").textContent = view.catalog["status.quit"];
 
+  const retryBtn = document.getElementById("btn-retry");
+  if (view.show_retry) {
+    retryBtn.hidden = false;
+    retryBtn.textContent = view.catalog["status.retry"];
+  } else {
+    retryBtn.hidden = true;
+  }
+
   const errorEl = document.getElementById("error-text");
   if (view.error) {
     errorEl.hidden = false;
@@ -25,6 +33,10 @@ async function refresh() {
     errorEl.textContent = "";
   }
 }
+
+document.getElementById("btn-retry").addEventListener("click", () => {
+  invoke("retry_models");
+});
 
 document.getElementById("btn-settings").addEventListener("click", () => {
   invoke("open_settings_placeholder");

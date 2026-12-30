@@ -15,12 +15,14 @@ use sotto_core::paths;
 use sotto_core::settings::{Settings, SettingsStore, UiLanguage};
 use sotto_core::strings::{self, text};
 
-const STATUS_WINDOW: &str = "status";
+mod models_worker;
+
+pub(crate) const STATUS_WINDOW: &str = "status";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[allow(dead_code)]
-enum StatusState {
+pub(crate) enum StatusState {
     Idle,
     Recording,
     Transcribing,
@@ -46,12 +48,13 @@ impl StatusState {
     }
 }
 
-struct ShellState {
+pub(crate) struct ShellState {
     ui_language: UiLanguage,
     recognition_language: LanguageMode,
     status: StatusState,
     partial: String,
     error: Option<String>,
+    show_retry: bool,
     tray_available: bool,
     status_closable: bool,
 }
@@ -61,9 +64,10 @@ impl ShellState {
         ShellState {
             ui_language: settings.ui_language,
             recognition_language: settings.language,
-            status: StatusState::Idle,
+            status: StatusState::Loading,
             partial: String::new(),
             error: None,
+            show_retry: false,
             tray_available: true,
             status_closable: true,
         }
@@ -78,6 +82,7 @@ struct StatusView {
     language_label: String,
     partial_display: String,
     error: Option<String>,
+    show_retry: bool,
     status_closable: bool,
 }
 
@@ -105,6 +110,7 @@ fn build_status_view(state: &ShellState) -> StatusView {
         language_label: language_label(lang, state.recognition_language),
         partial_display,
         error: state.error.clone(),
+        show_retry: state.show_retry,
         status_closable: state.status_closable,
     }
 }
@@ -138,7 +144,7 @@ fn show_status_without_focus(window: &WebviewWindow) {
     let _ = window.emit("status-refresh", ());
 }
 
-fn show_status(app: &AppHandle) {
+pub(crate) fn show_status(app: &AppHandle) {
     let Some(window) = app.get_webview_window(STATUS_WINDOW) else {
         return;
     };
@@ -228,6 +234,11 @@ fn quit_app(app: AppHandle) {
     request_quit(&app);
 }
 
+#[tauri::command]
+fn retry_models(app: AppHandle) {
+    models_worker::retry_model_sync(app);
+}
+
 struct Quitting(pub AtomicBool);
 
 pub fn run(instance: InstanceServer) {
@@ -252,11 +263,14 @@ pub fn run(instance: InstanceServer) {
                 .build(),
         )
         .manage(Mutex::new(shell))
+        .manage(models_worker::RecognizerSlot(Mutex::new(None)))
+        .manage(models_worker::ModelBootstrap::new())
         .manage(Arc::clone(&instance))
         .manage(Quitting(AtomicBool::new(false)))
         .invoke_handler(tauri::generate_handler![
             get_status_view,
             open_settings_placeholder,
+            retry_models,
             quit_app
         ])
         .setup(move |app| {
@@ -312,6 +326,8 @@ pub fn run(instance: InstanceServer) {
                     }
                 })
                 .expect("spawn instance dispatcher");
+
+            models_worker::spawn_model_bootstrap(app.handle());
 
             Ok(())
         })

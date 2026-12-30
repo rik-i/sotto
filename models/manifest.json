@@ -1,0 +1,21 @@
+{
+  "revision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+  "base_url": "https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/",
+  "files": [
+    {
+      "name": "en-ru-uk.tzf",
+      "size": 38257705,
+      "sha256": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69"
+    },
+    {
+      "name": "silero_vad.onnx",
+      "size": 2204103,
+      "sha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
+    },
+    {
+      "name": "tinylid.bin",
+      "size": 4443098,
+      "sha256": "fd4535843d26625a3267b5ca269e145007c62188da718672930bb409653e64bc"
+    }
+  ]
+}

@@ -61,6 +61,14 @@ pub fn models_dir() -> Option<PathBuf> {
     app_data_dir().map(|d| d.join("models"))
 }
 
+/// Models directory for the running process: `SOTTO_MODEL_DIR` when set, else [`models_dir`].
+pub fn effective_models_dir() -> Option<PathBuf> {
+    std::env::var_os("SOTTO_MODEL_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(models_dir)
+}
+
 /// The settings file inside the app data directory.
 pub fn settings_path() -> Option<PathBuf> {
     app_data_dir().map(|d| d.join(SETTINGS_FILE))
