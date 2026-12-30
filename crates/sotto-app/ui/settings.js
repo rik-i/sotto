@@ -110,6 +110,29 @@ async function refresh() {
   const c = view.catalog;
   catalogCache = c;
   document.getElementById("title").textContent = c["settings.title"];
+  document.getElementById("label-input-device").textContent = c["settings.input_device"];
+  const deviceSelect = document.getElementById("input-device");
+  deviceSelect.replaceChildren();
+  const defOpt = document.createElement("option");
+  defOpt.value = "";
+  defOpt.textContent = c["settings.input_device.default"];
+  deviceSelect.appendChild(defOpt);
+  for (const dev of view.input_devices) {
+    const opt = document.createElement("option");
+    opt.value = dev.id;
+    opt.textContent = dev.is_default ? `${dev.name} *` : dev.name;
+    deviceSelect.appendChild(opt);
+  }
+  deviceSelect.value = view.input_device ?? "";
+  const note = document.getElementById("input-device-note");
+  if (view.input_device_note) {
+    note.hidden = false;
+    note.textContent = view.input_device_note;
+  } else {
+    note.hidden = true;
+    note.textContent = "";
+  }
+
   document.getElementById("label-language").textContent = c["settings.language"];
   document.getElementById("label-ui-language").textContent = c["settings.ui_language"];
   document.getElementById("label-append-space").textContent = c["settings.append_space"];
@@ -178,6 +201,7 @@ document.getElementById("btn-save").addEventListener("click", async () => {
       language: document.getElementById("language").value,
       ui_language: document.getElementById("ui-language").value,
       append_space: document.getElementById("append-space").checked,
+      input_device: document.getElementById("input-device").value || null,
       replacements,
     },
   });
@@ -223,4 +247,31 @@ listen("shortcut-capture", () => {
   refresh().catch(console.error);
 });
 
-refresh().catch(console.error);
+listen("input-level", (event) => {
+  const bar = document.getElementById("level-bar");
+  const level = Number(event.payload) || 0;
+  bar.style.transform = `scaleX(${0.05 + level * 0.95})`;
+});
+
+async function restartMeter() {
+  try {
+    await invoke("stop_input_level_meter");
+    await invoke("start_input_level_meter", {
+      inputDevice: document.getElementById("input-device").value || null,
+    });
+  } catch {
+    /* permission or no device */
+  }
+}
+
+document.getElementById("input-device").addEventListener("change", () => {
+  restartMeter();
+});
+
+refresh()
+  .then(() => restartMeter())
+  .catch(console.error);
+
+window.addEventListener("beforeunload", () => {
+  invoke("stop_input_level_meter").catch(() => {});
+});

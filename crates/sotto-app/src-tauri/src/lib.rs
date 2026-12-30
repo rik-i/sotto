@@ -23,6 +23,8 @@ mod hotkey_hub;
 #[cfg(target_os = "macos")]
 mod shortcut_capture;
 #[cfg(target_os = "macos")]
+mod audio_devices;
+#[cfg(target_os = "macos")]
 mod dictation;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -297,7 +299,7 @@ pub fn run(instance: InstanceServer) {
 
     let instance = Arc::new(Mutex::new(instance));
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(
             tauri_plugin_log::Builder::default()
                 .level(if cfg!(debug_assertions) {
@@ -314,7 +316,12 @@ pub fn run(instance: InstanceServer) {
         .manage(Quitting(AtomicBool::new(false)))
         .manage(DictationCancel(std::sync::Mutex::new(None)))
         .manage(crate::hotkey_hub::HotkeyHub::new())
-        .manage(crate::shortcut_capture::ShortcutCapture(std::sync::Mutex::new(None)))
+        .manage(crate::shortcut_capture::ShortcutCapture(std::sync::Mutex::new(None)));
+
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(crate::audio_devices::LevelMeterSlot(std::sync::Mutex::new(None)));
+
+    builder
         .invoke_handler(tauri::generate_handler![
             get_status_view,
             open_settings,
@@ -325,6 +332,8 @@ pub fn run(instance: InstanceServer) {
             shortcut_capture::cancel_shortcut_capture,
             shortcut_capture::finish_shortcut_capture,
             shortcut_capture::get_capture_status,
+            settings_window::start_input_level_meter,
+            settings_window::stop_input_level_meter,
             retry_models,
             quit_app
         ])

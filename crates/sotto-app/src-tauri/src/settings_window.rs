@@ -3,11 +3,31 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use sotto_core::language::LanguageMode;
 use sotto_core::settings::{Replacement, Settings, SettingsStore, UiLanguage};
+
+#[cfg(target_os = "macos")]
+use crate::audio_devices::{device_fallback_note, list_input_devices};
 use sotto_core::strings::{self, text};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub(crate) fn start_input_level_meter(_input_device: Option<String>) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub(crate) fn stop_input_level_meter() {}
+
 use crate::{rebuild_tray, refresh_all_windows, ShellState, SETTINGS_WINDOW};
 
+
+#[derive(Serialize, Clone)]
+pub(crate) struct InputDeviceInfo {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
 
 #[derive(Serialize)]
 pub(crate) struct SettingsEditorView {
@@ -18,6 +38,9 @@ pub(crate) struct SettingsEditorView {
     replacements: Vec<ReplacementRow>,
     push_to_talk_shortcut: String,
     toggle_shortcut: String,
+    input_device: Option<String>,
+    input_devices: Vec<InputDeviceInfo>,
+    input_device_note: Option<String>,
     message: Option<String>,
 }
 
@@ -33,6 +56,7 @@ pub(crate) struct SettingsPatch {
     ui_language: String,
     append_space: bool,
     replacements: Vec<ReplacementRow>,
+    input_device: Option<String>,
 }
 
 #[tauri::command]
@@ -58,6 +82,7 @@ pub(crate) fn save_settings(
     current.ui_language = UiLanguage::parse(&patch.ui_language)
         .ok_or_else(|| "invalid ui_language".to_owned())?;
     current.append_space = patch.append_space;
+    current.input_device = patch.input_device.filter(|id| !id.is_empty());
     current.replacements = patch
         .replacements
         .into_iter()
@@ -111,6 +136,61 @@ fn build_editor(shell: &ShellState, settings: &Settings, message: Option<String>
             .collect(),
         push_to_talk_shortcut: settings.push_to_talk_shortcut.to_string(),
         toggle_shortcut: settings.toggle_shortcut.to_string(),
+        input_device: settings.input_device.clone(),
+        input_devices: {
+            #[cfg(target_os = "macos")]
+            {
+                list_input_devices()
+                    .into_iter()
+                    .map(|d| InputDeviceInfo {
+                        id: d.id,
+                        name: d.name,
+                        is_default: d.is_default,
+                    })
+                    .collect()
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                Vec::new()
+            }
+        },
+        #[cfg(target_os = "macos")]
+        input_device_note: device_fallback_note(settings),
+        #[cfg(not(target_os = "macos"))]
+        input_device_note: None,
         message,
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub(crate) fn start_input_level_meter(
+    app: AppHandle,
+    slot: State<'_, crate::audio_devices::LevelMeterSlot>,
+    input_device: Option<String>,
+) -> Result<(), String> {
+    let mut settings = SettingsStore::for_app()
+        .map(|s| s.load())
+        .unwrap_or_default();
+    if let Some(id) = input_device.filter(|s| !s.is_empty()) {
+        settings.input_device = Some(id);
+    }
+    let device = crate::audio_devices::resolve_input_device(&settings)?;
+    let meter = crate::audio_devices::start_level_meter(app, device)?;
+    let mut guard = slot.0.lock().expect("level meter");
+    if let Some(old) = guard.take() {
+        drop(old);
+    }
+    *guard = Some(meter);
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub(crate) fn stop_input_level_meter(
+    slot: State<'_, crate::audio_devices::LevelMeterSlot>,
+) {
+    if let Some(mut meter) = slot.0.lock().expect("level meter").take() {
+        meter.stop();
     }
 }

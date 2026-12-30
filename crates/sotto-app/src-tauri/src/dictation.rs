@@ -5,17 +5,16 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use sotto_core::hotkey::{HotkeyAction, HotkeyEvent, HotkeyState, RecordingMode};
 use sotto_core::language::LanguageMode;
 use sotto_core::recognition::Recognizer;
-use sotto_core::resample::capture_to_session_rate;
 use sotto_core::settings::SettingsStore;
 use sotto_core::shortcut::{Key, Modifier, ModifierPress, Shortcut};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::audio_devices::{open_mic_stream, resolve_input_device};
 use crate::hotkey_hub::{DictationActivity, HotkeyHub, HotkeyHubMsg};
 use crate::macos::accessibility::is_trusted;
 use crate::macos::escape::EscapeCapture;
@@ -436,27 +435,13 @@ fn map_hotkey(event: GlobalHotKeyEvent, ptt_id: u32, toggle_id: u32) -> Option<H
 }
 
 fn open_mic(rt_tx: Sender<RtCommand>) -> Result<cpal::Stream, String> {
-    let host = cpal::default_host();
-    let device = host.default_input_device().ok_or("no microphone")?;
-    let config = device.default_input_config().map_err(|e| e.to_string())?;
-    let rate = config.sample_rate().0;
-    let channels = config.channels();
-    let err_fn = |e| log::error!("mic: {e}");
-    let stream = device
-        .build_input_stream(
-            &config.clone().into(),
-            move |data: &[f32], _| {
-                let session = capture_to_session_rate(data, channels, rate);
-                if !session.is_empty() {
-                    let _ = rt_tx.send(RtCommand::Audio(session));
-                }
-            },
-            err_fn,
-            None,
-        )
-        .map_err(|e| e.to_string())?;
-    stream.play().map_err(|e| e.to_string())?;
-    Ok(stream)
+    let settings = SettingsStore::for_app()
+        .map(|s| s.load())
+        .unwrap_or_default();
+    let device = resolve_input_device(&settings)?;
+    open_mic_stream(device, move |chunk| {
+        let _ = rt_tx.send(RtCommand::Audio(chunk.to_vec()));
+    })
 }
 
 fn shortcut_modifiers(modifiers: &[ModifierPress]) -> Modifiers {

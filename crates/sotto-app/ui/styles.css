@@ -143,6 +143,23 @@ header h1 {
   flex: 0 0 auto;
 }
 
+.level-meter {
+  height: 0.45rem;
+  margin-top: 0.35rem;
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  overflow: hidden;
+}
+
+.level-bar {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0.05);
+  background: var(--accent);
+  transition: transform 60ms linear;
+}
+
 .actions {
   display: flex;
   gap: 0.6rem;
