@@ -79,22 +79,22 @@ static ESCAPE_HELD: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn escape_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code as u32 != HC_ACTION {
-        return CallNextHookEx(HHOOK(0), code, wparam, lparam);
+        return unsafe { CallNextHookEx(HHOOK(0), code, wparam, lparam) };
     }
     let kbd = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
     if kbd.vkCode != VK_ESCAPE.0 as u32 {
-        return CallNextHookEx(HHOOK(0), code, wparam, lparam);
+        return unsafe { CallNextHookEx(HHOOK(0), code, wparam, lparam) };
     }
     let key_up = (kbd.flags.0 & LLKHF_UP.0) != 0
         || wparam.0 == windows::Win32::UI::WindowsAndMessaging::WM_KEYUP as usize
         || wparam.0 == windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYUP as usize;
     if key_up {
         ESCAPE_HELD.store(false, Ordering::SeqCst);
-        return CallNextHookEx(HHOOK(0), code, wparam, lparam);
+        return unsafe { CallNextHookEx(HHOOK(0), code, wparam, lparam) };
     }
     let keydown = wparam.0 == WM_KEYDOWN as usize || wparam.0 == WM_SYSKEYDOWN as usize;
     if !keydown {
-        return CallNextHookEx(HHOOK(0), code, wparam, lparam);
+        return unsafe { CallNextHookEx(HHOOK(0), code, wparam, lparam) };
     }
     if ESCAPE_HELD.swap(true, Ordering::SeqCst) {
         return LRESULT(1);
@@ -106,7 +106,7 @@ unsafe extern "system" fn escape_hook(code: i32, wparam: WPARAM, lparam: LPARAM)
         }
         return LRESULT(1);
     }
-    CallNextHookEx(HHOOK(0), code, wparam, lparam)
+    unsafe { CallNextHookEx(HHOOK(0), code, wparam, lparam) }
 }
 
 fn escape_down() -> bool {

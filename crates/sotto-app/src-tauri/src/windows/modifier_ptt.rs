@@ -8,7 +8,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 
 pub struct ModifierPttMonitor {
     stop: mpsc::Sender<()>,
-    thread: JoinHandle<()>,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl ModifierPttMonitor {
@@ -38,7 +38,7 @@ impl ModifierPttMonitor {
 impl Drop for ModifierPttMonitor {
     fn drop(&mut self) {
         let _ = self.stop.send(());
-        let _ = self.thread.join();
+        let _ = self.thread.take().unwrap().join();
     }
 }
 

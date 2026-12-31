@@ -213,23 +213,23 @@ unsafe fn bitmap_to_dib(handle: HANDLE) -> Option<Vec<u8>> {
 
 unsafe fn copy_enhmetafile(handle: HANDLE) -> Option<Vec<u8>> {
     let hemf = HENHMETAFILE(handle.0);
-    let size = GetEnhMetaFileBits(hemf, None);
+    let size = unsafe { GetEnhMetaFileBits(hemf, None) };
     if size == 0 {
         return None;
     }
     let mut bytes = vec![0u8; size as usize];
-    if GetEnhMetaFileBits(hemf, Some(&mut bytes)) == 0 {
+    if unsafe { GetEnhMetaFileBits(hemf, Some(&mut bytes)) } == 0 {
         return None;
     }
     Some(bytes)
 }
 
 unsafe fn restore_enhmetafile(bytes: &[u8]) -> bool {
-    let hemf = SetEnhMetaFileBits(bytes);
+    let hemf = unsafe { SetEnhMetaFileBits(bytes) };
     if hemf.0 == 0 {
         return false;
     }
-    SetClipboardData(CF_ENHMETAFILE.0 as u32, HANDLE(hemf.0)).is_ok()
+    unsafe { SetClipboardData(CF_ENHMETAFILE.0 as u32, HANDLE(hemf.0)) }.is_ok()
 }
 
 unsafe fn copy_metafilepict(handle: HANDLE) -> Option<Vec<u8>> {
@@ -237,14 +237,14 @@ unsafe fn copy_metafilepict(handle: HANDLE) -> Option<Vec<u8>> {
     if pict_bytes.len() < std::mem::size_of::<METAFILEPICT>() {
         return None;
     }
-    let pict = std::ptr::read_unaligned(pict_bytes.as_ptr() as *const METAFILEPICT);
+    let pict = unsafe { std::ptr::read_unaligned(pict_bytes.as_ptr() as *const METAFILEPICT) };
     let hmf = HMETAFILE(pict.hMF.0);
-    let size = GetMetaFileBitsEx(hmf, 0, None);
+    let size = unsafe { GetMetaFileBitsEx(hmf, 0, None) };
     if size == 0 {
         return None;
     }
     let mut bits = vec![0u8; size as usize];
-    if GetMetaFileBitsEx(hmf, size, Some(bits.as_mut_ptr() as *mut _)) == 0 {
+    if unsafe { GetMetaFileBitsEx(hmf, size, Some(bits.as_mut_ptr() as *mut _)) } == 0 {
         return None;
     }
     let mut out = Vec::with_capacity(12 + bits.len());
