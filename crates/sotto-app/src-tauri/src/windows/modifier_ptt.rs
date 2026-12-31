@@ -1,5 +1,4 @@
 use std::sync::mpsc::Sender;
-use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 
 use sotto_core::hotkey::HotkeyEvent;

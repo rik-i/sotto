@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    tray::TrayIconBuilder,
     AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_notification::NotificationExt;
@@ -285,6 +285,7 @@ pub(crate) fn rebuild_tray(app: &AppHandle, ui_language: UiLanguage) -> tauri::R
 
     #[cfg(target_os = "macos")]
     {
+        use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
         builder = builder
             .show_menu_on_left_click(false)
             .show_menu_on_right_click(false)

@@ -147,11 +147,11 @@ unsafe fn set_hglobal(format: u32, bytes: &[u8]) -> bool {
         return false;
     }
     if !bytes.is_empty() {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len()) };
     }
-    let _ = GlobalUnlock(hglobal);
-    if SetClipboardData(format, HANDLE(hglobal.0)).is_err() {
-        let _ = windows::Win32::Foundation::GlobalFree(hglobal);
+    unsafe { let _ = GlobalUnlock(hglobal) };
+    if unsafe { SetClipboardData(format, HANDLE(hglobal.0)) }.is_err() {
+        let _ = unsafe { windows::Win32::Foundation::GlobalFree(hglobal) };
         return false;
     }
     true
@@ -168,7 +168,7 @@ unsafe fn bitmap_to_dib(handle: HANDLE) -> Option<Vec<u8>> {
     {
         return None;
     }
-    let hdc = GetDC(HWND(0));
+    let hdc = GetDC(HWND(std::ptr::null_mut()));
     if hdc.0 == 0 {
         return None;
     }
@@ -233,7 +233,7 @@ unsafe fn restore_enhmetafile(bytes: &[u8]) -> bool {
 }
 
 unsafe fn copy_metafilepict(handle: HANDLE) -> Option<Vec<u8>> {
-    let pict_bytes = copy_hglobal(handle)?;
+    let pict_bytes = unsafe { copy_hglobal(handle) }?;
     if pict_bytes.len() < std::mem::size_of::<METAFILEPICT>() {
         return None;
     }

@@ -1,5 +1,5 @@
 use sotto_core::settings::SettingsStore;
-use windows::Win32::UI::WindowsAndMessaging::MessageBeep;
+use windows::Win32::System::Services::MessageBeep;
 
 pub fn play_record_start_if_enabled() {
     if sound_enabled() {
