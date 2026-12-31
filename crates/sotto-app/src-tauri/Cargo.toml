@@ -21,7 +21,7 @@ log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sotto-core = { path = "../../sotto-core" }
-tauri = { version = "2.13.1", features = ["tray-icon", "macos-private-api"] }
+tauri = { version = "2.13.1", features = ["tray-icon", "macos-private-api", "image-png"] }
 tauri-plugin-log = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-autostart = "2"
@@ -33,6 +33,22 @@ global-hotkey.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation.workspace = true
 core-graphics.workspace = true
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "NSPasteboard",
+  "NSPasteboardItem",
+  "NSWorkspace",
+  "NSRunningApplication",
+  "libc",
+] }
+libc = "0.2"
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "NSArray",
+  "NSData",
+  "NSString",
+] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.58", features = [
@@ -40,10 +56,15 @@ windows = { version = "0.58", features = [
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
   "Win32_System_LibraryLoader",
+  "Win32_Graphics_Gdi",
+  "Win32_System_DataExchange",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
 ] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
-x11rb = { version = "0.13", features = ["allow-unsafe-code"] }
+x11rb = { version = "0.13", features = ["allow-unsafe-code", "xtest"] }
+xkeysym = "0.2"
 ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
 async-std = { version = "1.13", features = ["attributes"] }
 futures-util = "0.3"

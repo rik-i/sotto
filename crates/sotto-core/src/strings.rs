@@ -58,6 +58,10 @@ pub const EN: &[(&str, &str)] = &[
     ("status.accessibility.granted", "Granted"),
     ("status.accessibility.denied", "Not granted — paste and global Esc need it"),
     ("status.open_accessibility_settings", "Open Accessibility Settings"),
+    (
+        "status.error.mic_disconnected",
+        "The microphone stopped during recording.",
+    ),
     ("settings.title", "Sotto Settings"),
     ("settings.language", "Recognition language"),
     ("settings.ui_language", "Interface language"),
@@ -144,6 +148,10 @@ pub const RU: &[(&str, &str)] = &[
     ("status.accessibility.granted", "Разрешено"),
     ("status.accessibility.denied", "Нет доступа — нужен для вставки и глобального Esc"),
     ("status.open_accessibility_settings", "Открыть настройки доступа"),
+    (
+        "status.error.mic_disconnected",
+        "Микрофон отключился во время записи.",
+    ),
     ("settings.title", "Настройки Sotto"),
     ("settings.language", "Язык распознавания"),
     ("settings.ui_language", "Язык интерфейса"),

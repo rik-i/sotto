@@ -145,12 +145,17 @@ pub fn start_level_meter(app: AppHandle, device: cpal::Device) -> Result<LevelMe
 pub fn open_mic_stream(
     device: cpal::Device,
     on_audio: impl FnMut(&[f32]) + Send + 'static,
+    on_error: impl FnMut() + Send + 'static,
 ) -> Result<cpal::Stream, String> {
     let config = device.default_input_config().map_err(|e| e.to_string())?;
     let channels = config.channels();
     let rate = config.sample_rate().0;
     let mut on_audio = on_audio;
-    let err_fn = |e| log::error!("mic: {e}");
+    let mut on_error = on_error;
+    let err_fn = move |e| {
+        log::error!("mic: {e}");
+        on_error();
+    };
     let stream = device
         .build_input_stream(
             &config.clone().into(),

@@ -23,19 +23,13 @@ impl EscapeCapture {
                     return;
                 };
                 let screen = &conn.setup().roots[screen_idx];
-                let escape_code = match conn
-                    .keysym_to_keycode(x11rb::protocol::xproto::KEYSYM::Escape as u32)
-                    .and_then(|r| r.reply())
-                {
-                    Ok(reply) => reply.keycode,
-                    Err(_) => None,
-                };
+                let escape_code = super::x11_keymap::keysym_to_keycode(&conn, xkeysym::key::Escape).ok();
                 let Some(escape_code) = escape_code else { return };
                 if conn
                     .grab_key(
                         false,
                         screen.root,
-                        ModMask::from(0),
+                        ModMask::from(0u16),
                         escape_code,
                         x11rb::protocol::xproto::GrabMode::ASYNC,
                         x11rb::protocol::xproto::GrabMode::ASYNC,
@@ -51,14 +45,13 @@ impl EscapeCapture {
                         use x11rb::protocol::Event;
                         if let Event::KeyPress(kp) = event
                             && kp.detail == escape_code
+                            && let Some(tx) = cancel.take()
                         {
-                            if let Some(tx) = cancel.take() {
-                                let _ = tx.send(());
-                            }
+                            let _ = tx.send(());
                         }
                     }
                 }
-                let _ = conn.ungrab_key(escape_code, screen.root, ModMask::from(0));
+                let _ = conn.ungrab_key(escape_code, screen.root, ModMask::from(0u16));
                 let _ = conn.flush();
             })
             .ok()?;

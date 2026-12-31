@@ -1,5 +1,5 @@
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use sotto_core::shortcut::Shortcut;
 
@@ -10,6 +10,7 @@ pub(crate) enum HotkeyHubMsg {
     ApplyShortcuts { push_to_talk: Shortcut, toggle: Shortcut },
     TrayToggle,
     TrayCancel,
+    Quit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,22 +86,14 @@ impl HotkeyHub {
     }
 }
 
-static PROBE_MANAGER: OnceLock<global_hotkey::GlobalHotKeyManager> = OnceLock::new();
-
 /// Returns `Err` when the combination cannot be registered globally (combo shortcuts only).
-pub(crate) fn probe_combo_registration(shortcut: &Shortcut) -> Result<(), String> {
-    match shortcut {
-        Shortcut::ModifierOnly(_) => Ok(()),
-        Shortcut::Combo { .. } => {
-            let manager = PROBE_MANAGER.get_or_init(|| {
-                global_hotkey::GlobalHotKeyManager::new().expect("probe hotkey manager")
-            });
-            let hotkey = crate::hotkeys::hotkey_from_shortcut(shortcut)?;
-            manager.register(hotkey).map_err(|e| e.to_string())?;
-            let _ = manager.unregister(hotkey);
-            Ok(())
-        }
-    }
+pub(crate) fn probe_combo_registration(
+    app: &tauri::AppHandle,
+    shortcut: &Shortcut,
+) -> Result<(), String> {
+    let shortcut = shortcut.clone();
+    crate::hotkey_main::run_on_main(app, move || crate::hotkey_main::probe(&shortcut))??;
+    Ok(())
 }
 
 pub fn channel() -> (Sender<HotkeyHubMsg>, Receiver<HotkeyHubMsg>) {

@@ -24,13 +24,16 @@ mod notify;
 mod settings_window;
 mod shell_report;
 mod hotkey_hub;
+mod hotkey_main;
 mod hotkeys;
 mod shortcut_capture;
 mod audio_devices;
 mod overlay;
 mod overlay_place;
+mod clipboard_snap;
 mod paste_last;
 mod paste_messages;
+mod paste_session;
 mod paste_types;
 mod platform;
 mod tray_menu;
@@ -218,17 +221,14 @@ pub(crate) fn rebuild_tray(app: &AppHandle, ui_language: UiLanguage) -> tauri::R
         return Ok(());
     }
 
-    let icon = app
-        .default_window_icon()
-        .ok_or_else(|| tauri::Error::AssetNotFound("icon".into()))?
-        .clone();
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-idle.png"))?;
     let ui = {
         let shell = app.state::<Mutex<ShellState>>();
         shell.lock().expect("shell").ui_language
     };
 
     TrayIconBuilder::with_id("main")
-        .icon(icon)
+        .icon_templated(icon)
         .tooltip(text(ui, "app.name"))
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| {
@@ -252,6 +252,23 @@ pub(crate) fn rebuild_tray(app: &AppHandle, ui_language: UiLanguage) -> tauri::R
 pub(crate) fn request_quit(app: &AppHandle) {
     let quitting = app.state::<Quitting>();
     quitting.0.store(true, Ordering::SeqCst);
+    crate::paste_session::restore_if_needed();
+    if let Some(tx) = app
+        .state::<DictationCancel>()
+        .0
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+    {
+        let _ = tx.send(());
+    }
+    app.state::<crate::hotkey_hub::HotkeyHub>()
+        .send(crate::hotkey_hub::HotkeyHubMsg::Quit);
+    *app.state::<tray_state::LastTranscript>()
+        .0
+        .lock()
+        .expect("last") = None;
+    let _ = crate::hotkey_main::run_on_main(app, crate::hotkey_main::pause);
     app.exit(0);
 }
 
@@ -310,7 +327,7 @@ fn dispatch_instance_command(app: &AppHandle, command: InstanceCommand) {
     }
 }
 
-struct Quitting(pub AtomicBool);
+pub(crate) struct Quitting(pub AtomicBool);
 
 pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
     ensure_app_dirs();
@@ -391,6 +408,7 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
                 let _ = window.set_ignore_cursor_events(true);
                 let _ = window.set_always_on_top(true);
                 let _ = window.set_focusable(false);
+                let _ = window.set_visible_on_all_workspaces(true);
             }
 
             #[cfg(all(unix, not(target_os = "macos")))]
@@ -400,6 +418,7 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
                 shell_state.lock().expect("shell").notice = Some(notice);
             }
 
+            let _ = hotkey_main::init();
             autostart::sync_autostart_from_settings(app.handle());
 
             let show_on_start = !options.autostart && (first_launch || !tray_available);

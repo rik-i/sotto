@@ -112,7 +112,7 @@ pub(crate) fn finish_shortcut_capture(
         ));
     }
 
-    if let Err(err) = probe_combo_registration(&parsed) {
+    if let Err(err) = probe_combo_registration(&app, &parsed) {
         return Err(capture_fail(&app, &shell, hub.inner(), &err));
     }
 

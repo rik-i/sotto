@@ -1,4 +1,6 @@
+pub mod clipboard;
 pub mod escape;
+pub mod focused_screen;
 pub mod inject;
 pub mod modifier_ptt;
 pub mod paste;

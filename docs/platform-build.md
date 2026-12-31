@@ -19,13 +19,13 @@ The tray app uses `global-hotkey` with defaults **Ctrl+Shift+Space** (PTT) and *
 ```sh
 # deps (Debian/Ubuntu-ish)
 sudo apt install libayatana-appindicator3-dev librsvg2-dev patchelf \
-  libasound2-dev libxdo-dev xclip   # xclip or xsel required for paste
+  libasound2-dev xclip   # xclip or xsel required for paste
 
 cd crates/sotto-app/src-tauri
 cargo tauri build
 ```
 
-On **X11**, global hotkeys use `global-hotkey`, paste uses `xclip`/`xsel` + `xdotool key shift+Insert` (or `xdotool` must be on `PATH`), with clipboard and primary-selection snapshot/restore. Bare **Escape** is grabbed for the recording duration; grab failure falls back to settings-local Esc. Autostart writes `~/.config/autostart/*.desktop`.
+On **X11**, global hotkeys use `global-hotkey`, paste uses `xclip`/`xsel` plus in-process XTest Shift+Insert, with clipboard and primary-selection snapshot/restore. Bare **Escape** is grabbed for the recording duration; grab failure falls back to settings-local Esc. Autostart writes `~/.config/autostart/*.desktop`.
 
 ## Linux / Wayland
 

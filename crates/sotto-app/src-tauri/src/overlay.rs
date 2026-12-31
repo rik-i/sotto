@@ -1,12 +1,12 @@
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use sotto_core::language::LanguageMode;
+use sotto_core::language::{Language, LanguageMode};
 use sotto_core::settings::SettingsStore;
 use sotto_core::overlay_spectrum::SpectrumSmoother;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-use crate::overlay_place::position_overlay_bottom_center;
+use crate::overlay_place::position_overlay;
 
 pub const OVERLAY_WINDOW: &str = "overlay";
 
@@ -52,7 +52,13 @@ impl OverlayRuntime {
         Some(self.smoother.push_samples(samples))
     }
 
-    pub fn tick_emit(&mut self, app: &AppHandle, partial: &str, language: LanguageMode) -> bool {
+    pub fn tick_emit(
+        &mut self,
+        app: &AppHandle,
+        partial: &str,
+        language: LanguageMode,
+        resolved: Option<Language>,
+    ) -> bool {
         if self.phase == OverlayPhase::Hidden {
             return false;
         }
@@ -71,7 +77,7 @@ impl OverlayRuntime {
                 phase: self.phase,
                 levels,
                 words: tail_words(partial, 3),
-                language_badge: language_badge(language),
+                language_badge: language_badge(language, resolved),
                 visible: true,
                 fade: false,
             },
@@ -96,7 +102,8 @@ pub fn show_recording(app: &AppHandle, runtime: &mut OverlayRuntime, language: L
         let _ = window.set_ignore_cursor_events(true);
         let _ = window.set_always_on_top(true);
         let _ = window.set_focusable(false);
-        let _ = position_overlay_bottom_center(window);
+        let _ = window.set_visible_on_all_workspaces(true);
+        let _ = position_overlay(app, window);
         let _ = window.show();
         publish(
             app,
@@ -104,7 +111,7 @@ pub fn show_recording(app: &AppHandle, runtime: &mut OverlayRuntime, language: L
                 phase: OverlayPhase::Recording,
                 levels: [0.0; 5],
                 words: "…".to_owned(),
-                language_badge: language_badge(language),
+                language_badge: language_badge(language, None),
                 visible: true,
                 fade: false,
             },
@@ -112,7 +119,13 @@ pub fn show_recording(app: &AppHandle, runtime: &mut OverlayRuntime, language: L
     });
 }
 
-pub fn set_processing(app: &AppHandle, runtime: &mut OverlayRuntime, partial: &str, language: LanguageMode) {
+pub fn set_processing(
+    app: &AppHandle,
+    runtime: &mut OverlayRuntime,
+    partial: &str,
+    language: LanguageMode,
+    resolved: Option<Language>,
+) {
     if !overlay_enabled() || runtime.phase == OverlayPhase::Hidden {
         return;
     }
@@ -125,7 +138,7 @@ pub fn set_processing(app: &AppHandle, runtime: &mut OverlayRuntime, partial: &s
             phase: OverlayPhase::Processing,
             levels: runtime.frozen_levels,
             words: tail_words(partial, 3),
-            language_badge: language_badge(language),
+            language_badge: language_badge(language, resolved),
             visible: true,
             fade: false,
         },
@@ -191,9 +204,13 @@ fn tail_words(text: &str, count: usize) -> String {
     }
 }
 
-fn language_badge(mode: LanguageMode) -> Option<String> {
+fn language_badge(mode: LanguageMode, resolved: Option<Language>) -> Option<String> {
     match mode {
-        LanguageMode::Auto => Some("…".to_owned()),
+        LanguageMode::Auto => Some(
+            resolved
+                .map(|lang| lang.code().to_uppercase())
+                .unwrap_or_else(|| "…".to_owned()),
+        ),
         LanguageMode::Fixed(lang) => Some(lang.code().to_uppercase()),
     }
 }

@@ -4,13 +4,13 @@ use std::thread::{self, JoinHandle};
 
 use sotto_core::hotkey::HotkeyEvent;
 use sotto_core::shortcut::{Modifier, ModifierPress};
-use x11rb::connection::Connection;
-use x11rb::protocol::xproto::KEYSYM;
+use x11rb::protocol::xproto::ConnectionExt;
 use x11rb::rust_connection::RustConnection;
+use xkeysym::key;
 
 pub struct ModifierPttMonitor {
     stop: mpsc::Sender<()>,
-    thread: JoinHandle<()>,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl ModifierPttMonitor {
@@ -41,14 +41,19 @@ impl ModifierPttMonitor {
                 }
             })
             .ok()?;
-        Some(ModifierPttMonitor { stop: stop_tx, thread })
+        Some(ModifierPttMonitor {
+            stop: stop_tx,
+            thread: Some(thread),
+        })
     }
 }
 
 impl Drop for ModifierPttMonitor {
     fn drop(&mut self) {
         let _ = self.stop.send(());
-        let _ = self.thread.join();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -59,43 +64,41 @@ fn modifier_keycode(
     let keysym = match press.modifier {
         Modifier::Ctrl => {
             if press.right {
-                KEYSYM::Control_R
+                key::Control_R
             } else {
-                KEYSYM::Control_L
+                key::Control_L
             }
         }
         Modifier::Alt | Modifier::Option => {
             if press.right {
-                KEYSYM::Alt_R
+                key::Alt_R
             } else {
-                KEYSYM::Alt_L
+                key::Alt_L
             }
         }
         Modifier::Shift => {
             if press.right {
-                KEYSYM::Shift_R
+                key::Shift_R
             } else {
-                KEYSYM::Shift_L
+                key::Shift_L
             }
         }
         Modifier::Cmd => {
             if press.right {
-                KEYSYM::Super_R
+                key::Super_R
             } else {
-                KEYSYM::Super_L
+                key::Super_L
             }
         }
     };
-    conn.keysym_to_keycode(keysym as u32)
-        .map_err(|e| e.to_string())?
-        .reply()
-        .map_err(|e| e.to_string())?
-        .keycode
-        .ok_or_else(|| "modifier keycode missing".to_owned())
+    super::x11_keymap::keysym_to_keycode(conn, keysym)
 }
 
 fn key_down(conn: &RustConnection, keycode: u8) -> bool {
-    let Ok(map) = conn.query_keymap().and_then(|c| c.reply()) else {
+    let Ok(cookie) = conn.query_keymap() else {
+        return false;
+    };
+    let Ok(map) = cookie.reply() else {
         return false;
     };
     let byte = map.keys[(keycode / 8) as usize];

@@ -3,7 +3,7 @@ use std::thread;
 use std::time::Duration;
 
 use arboard::Clipboard;
-use sotto_core::linux_tools::{run_capture, run_write_stdin, WaylandPasteTool};
+use sotto_core::linux_tools::{run_write_stdin, WaylandPasteTool};
 use sotto_core::paste::{decide_paste, restore_after_settle, PasteDecision, PASTE_SETTLE_MS};
 use sotto_core::postprocess::postprocess;
 use sotto_core::settings::Settings;
@@ -42,23 +42,28 @@ pub fn paste_transcript(
 fn try_tool(tool: WaylandPasteTool, transcript: &str) -> Result<PasteResult, String> {
     match tool {
         WaylandPasteTool::Wtype => type_direct("wtype", transcript),
-        WaylandPasteTool::Ydotool => type_direct("ydotool", &format!("type {transcript}")),
+        WaylandPasteTool::Ydotool => type_ydotool(transcript),
         WaylandPasteTool::WlClipboard => wl_copy_ctrl_v(transcript),
     }
 }
 
-fn type_direct(cmd: &str, arg: &str) -> Result<PasteResult, String> {
-    let status = if cmd == "ydotool" {
-        Command::new(cmd)
-            .args(["type", arg])
-            .status()
-            .map_err(|e| e.to_string())?
+fn type_ydotool(transcript: &str) -> Result<PasteResult, String> {
+    let status = Command::new("ydotool")
+        .args(["type", "--", transcript])
+        .status()
+        .map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(PasteResult::Pasted)
     } else {
-        Command::new(cmd)
-            .arg(arg)
-            .status()
-            .map_err(|e| e.to_string())?
-    };
+        Err("ydotool failed".to_owned())
+    }
+}
+
+fn type_direct(cmd: &str, arg: &str) -> Result<PasteResult, String> {
+    let status = Command::new(cmd)
+        .arg(arg)
+        .status()
+        .map_err(|e| e.to_string())?;
     if status.success() {
         Ok(PasteResult::Pasted)
     } else {
@@ -67,27 +72,26 @@ fn type_direct(cmd: &str, arg: &str) -> Result<PasteResult, String> {
 }
 
 fn wl_copy_ctrl_v(transcript: &str) -> Result<PasteResult, String> {
-    let snapshot = run_capture("wl-paste", &[]).ok().and_then(|b| String::from_utf8(b).ok());
+    let snapshot = crate::clipboard_snap::take();
     run_write_stdin("wl-copy", &[], transcript)?;
     let inject_ok = Command::new("wtype")
         .args(["-M", "ctrl", "-P", "v", "-m", "ctrl"])
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
+    crate::paste_session::begin(transcript.to_owned(), snapshot.clone(), inject_ok);
     thread::sleep(Duration::from_millis(PASTE_SETTLE_MS));
-    let after = run_capture("wl-paste", &[])
-        .ok()
-        .and_then(|b| String::from_utf8(b).ok())
-        .unwrap_or_default();
+    let after = crate::clipboard_snap::get_text().unwrap_or_default();
     let snapshot_taken = snapshot.is_some();
     match restore_after_settle(transcript, &after, snapshot_taken, inject_ok) {
         sotto_core::paste::RestoreDecision::RestoreSnapshot => {
             if let Some(prev) = snapshot {
-                let _ = run_write_stdin("wl-copy", &[], &prev);
+                let _ = crate::clipboard_snap::restore(&prev);
             }
         }
         sotto_core::paste::RestoreDecision::LeaveClipboard => {}
     }
+    crate::paste_session::finish();
     Ok(if inject_ok {
         PasteResult::Pasted
     } else {

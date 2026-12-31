@@ -3,10 +3,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use global_hotkey::hotkey::HotKey;
-use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager};
+use global_hotkey::GlobalHotKeyEvent;
 use sotto_core::hotkey::{HotkeyAction, HotkeyEvent, HotkeyState, RecordingMode};
-use sotto_core::language::LanguageMode;
+use sotto_core::language::{Language, LanguageMode};
 use sotto_core::recognition::Recognizer;
 use sotto_core::postprocess::postprocess;
 use sotto_core::settings::SettingsStore;
@@ -15,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::audio_devices::{open_mic_stream, resolve_input_device};
 use crate::hotkey_hub::{DictationActivity, HotkeyHub, HotkeyHubMsg};
-use crate::hotkeys::{hotkey_from_shortcut, map_hotkey};
+use crate::hotkeys::map_hotkey;
 use crate::platform::{
     global_escape_active, overlay_supported, paste_transcript, play_record_start_if_enabled,
     play_record_stop_if_enabled, EscapeCapture, ModifierPttMonitor,
@@ -52,12 +51,14 @@ pub fn start(app: &AppHandle) {
         .unwrap_or_default();
 
     let (rt_tx, rt_rx) = mpsc::channel::<RtCommand>();
-    let (partial_tx, partial_rx) = mpsc::channel::<String>();
+    let (partial_tx, partial_rx) = mpsc::channel::<(String, Option<Language>)>();
     let (cancel_tx, cancel_rx) = mpsc::channel::<()>();
+    let (mic_err_tx, mic_err_rx) = mpsc::channel::<()>();
     {
         let signals = app.state::<DictationCancel>();
         *signals.0.lock().expect("cancel") = Some(cancel_tx.clone());
     }
+    let _ = crate::hotkey_main::init();
 
     thread::Builder::new()
         .name("sotto-rt".into())
@@ -80,12 +81,18 @@ pub fn start(app: &AppHandle) {
                 cancel_rx,
                 cancel_tx,
                 hub_rx,
+                mic_err_rx,
+                mic_err_tx,
             )
         })
         .expect("orch");
 }
 
-fn recognition_thread(recognizer: Arc<Recognizer>, rx: Receiver<RtCommand>, partial_tx: Sender<String>) {
+fn recognition_thread(
+    recognizer: Arc<Recognizer>,
+    rx: Receiver<RtCommand>,
+    partial_tx: Sender<(String, Option<Language>)>,
+) {
     let mut session = None;
     for cmd in rx {
         match cmd {
@@ -94,10 +101,12 @@ fn recognition_thread(recognizer: Arc<Recognizer>, rx: Receiver<RtCommand>, part
             }
             RtCommand::Audio(chunk) => {
                 let Some(active) = session.as_mut() else { continue };
-                if let Ok(update) = active.push(&chunk)
-                    && let Some(partial) = update.partial.or_else(|| active.partial().map(str::to_owned))
-                {
-                    let _ = partial_tx.send(partial);
+                if let Ok(update) = active.push(&chunk) {
+                    let partial = update
+                        .partial
+                        .or_else(|| active.partial().map(str::to_owned))
+                        .unwrap_or_default();
+                    let _ = partial_tx.send((partial, update.language));
                 }
             }
             RtCommand::Stop(reply) => {
@@ -124,16 +133,18 @@ fn orchestrator(
     ptt: Shortcut,
     toggle: Shortcut,
     rt_tx: Sender<RtCommand>,
-    partial_rx: Receiver<String>,
+    partial_rx: Receiver<(String, Option<Language>)>,
     cancel_rx: Receiver<()>,
     cancel_tx: Sender<()>,
     hub_rx: Receiver<HotkeyHubMsg>,
+    mic_err_rx: Receiver<()>,
+    mic_err_tx: Sender<()>,
 ) {
     #[cfg(target_os = "macos")]
     let _ = crate::macos::accessibility::is_trusted(true);
     let hub = app.state::<HotkeyHub>();
     let mut bindings = HotkeyBindings::new();
-    if let Err(err) = bindings.apply(&ptt, &toggle) {
+    if let Err(err) = bindings.apply(&app, &ptt, &toggle) {
         show_shortcut_error(&app, &err);
     }
     let (mod_tx, mod_rx) = mpsc::channel::<HotkeyEvent>();
@@ -149,16 +160,34 @@ fn orchestrator(
     let mut overlay_runtime = OverlayRuntime::new();
     let mut overlay_partial = String::new();
     let mut overlay_language = LanguageMode::DEFAULT;
+    let mut overlay_resolved: Option<Language> = None;
 
     loop {
+        if app
+            .state::<crate::Quitting>()
+            .0
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            discard_recording(
+                &app,
+                &hub,
+                &mut fsm,
+                &mut mic,
+                &mut escape_capture,
+                &rt_tx,
+                &mut overlay_runtime,
+            );
+            bindings.unregister_all(&app);
+            break;
+        }
         while let Ok(msg) = hub_rx.try_recv() {
             match msg {
                 HotkeyHubMsg::PauseRegistration => {
-                    bindings.pause();
+                    bindings.pause(&app);
                     paused = true;
                 }
                 HotkeyHubMsg::ResumeRegistration => {
-                    if let Err(err) = bindings.apply(&active_ptt, &active_toggle) {
+                    if let Err(err) = bindings.apply(&app, &active_ptt, &active_toggle) {
                         show_shortcut_error(&app, &err);
                     }
                     paused = false;
@@ -176,7 +205,9 @@ fn orchestrator(
                         &mut overlay_runtime,
                         &overlay_partial,
                         &mut overlay_language,
+                        &mut overlay_resolved,
                         overlay_audio_tx.clone(),
+                        mic_err_tx.clone(),
                         action,
                     );
                 }
@@ -194,11 +225,42 @@ fn orchestrator(
                     if paused {
                         continue;
                     }
-                    if let Err(err) = bindings.apply(&active_ptt, &active_toggle) {
+                    if let Err(err) = bindings.apply(&app, &active_ptt, &active_toggle) {
                         show_shortcut_error(&app, &err);
                     }
                 }
+                HotkeyHubMsg::Quit => {
+                    discard_recording(
+                        &app,
+                        &hub,
+                        &mut fsm,
+                        &mut mic,
+                        &mut escape_capture,
+                        &rt_tx,
+                        &mut overlay_runtime,
+                    );
+                    bindings.unregister_all(&app);
+                    return;
+                }
             }
+        }
+
+        if mic.is_some() && mic_err_rx.try_recv().is_ok() {
+            discard_recording(
+                &app,
+                &hub,
+                &mut fsm,
+                &mut mic,
+                &mut escape_capture,
+                &rt_tx,
+                &mut overlay_runtime,
+            );
+            let ui = app
+                .state::<Mutex<ShellState>>()
+                .lock()
+                .expect("shell")
+                .ui_language;
+            show_error(&app, text(ui, "status.error.mic_disconnected").to_owned());
         }
 
         while let Ok(event) = mod_rx.try_recv() {
@@ -214,7 +276,9 @@ fn orchestrator(
                 &mut overlay_runtime,
                 &overlay_partial,
                 &mut overlay_language,
+                &mut overlay_resolved,
                 overlay_audio_tx.clone(),
+                mic_err_tx.clone(),
                 action,
             );
         }
@@ -242,17 +306,20 @@ fn orchestrator(
             emit_refresh(&app);
         }
 
-        while let Ok(partial) = partial_rx.try_recv() {
-            overlay_partial = partial.clone();
+        while let Ok((partial, language)) = partial_rx.try_recv() {
+            if !partial.is_empty() {
+                overlay_partial = partial.clone();
+            }
+            overlay_resolved = language;
             update_shell(&app, |shell| {
-                if shell.status == StatusState::Recording {
+                if shell.status == StatusState::Recording && !partial.is_empty() {
                     shell.partial = partial;
                 }
             });
             emit_refresh(&app);
-            let _ = overlay_runtime.tick_emit(&app, &overlay_partial, overlay_language);
+            let _ = overlay_runtime.tick_emit(&app, &overlay_partial, overlay_language, overlay_resolved);
         }
-        let _ = overlay_runtime.tick_emit(&app, &overlay_partial, overlay_language);
+        let _ = overlay_runtime.tick_emit(&app, &overlay_partial, overlay_language, overlay_resolved);
 
         let event = match GlobalHotKeyEvent::receiver().recv_timeout(Duration::from_millis(30)) {
             Ok(ev) => ev,
@@ -271,7 +338,9 @@ fn orchestrator(
             &mut overlay_runtime,
             &overlay_partial,
             &mut overlay_language,
+            &mut overlay_resolved,
             overlay_audio_tx.clone(),
+            mic_err_tx.clone(),
             action,
         );
     }
@@ -289,7 +358,9 @@ fn process_hotkey_action(
     overlay_runtime: &mut OverlayRuntime,
     overlay_partial: &str,
     overlay_language: &mut LanguageMode,
+    overlay_resolved: &mut Option<Language>,
     overlay_audio_tx: Sender<Vec<f32>>,
+    mic_err_tx: Sender<()>,
     action: HotkeyAction,
 ) {
     match action {
@@ -300,8 +371,12 @@ fn process_hotkey_action(
                 .map(|s| s.load().language)
                 .unwrap_or(LanguageMode::DEFAULT);
             *overlay_language = language;
+            *overlay_resolved = match language {
+                LanguageMode::Fixed(lang) => Some(lang),
+                LanguageMode::Auto => None,
+            };
             let _ = rt_tx.send(RtCommand::Start(language));
-            match open_mic(rt_tx.clone(), overlay_audio_tx) {
+            match open_mic(rt_tx.clone(), overlay_audio_tx, mic_err_tx.clone()) {
                 Ok(stream) => {
                     *mic = Some(stream);
                     *escape_capture = EscapeCapture::install(cancel_tx.clone());
@@ -326,7 +401,13 @@ fn process_hotkey_action(
             }
             mic.take();
             play_record_stop_if_enabled();
-            set_processing(app, overlay_runtime, overlay_partial, *overlay_language);
+            set_processing(
+                app,
+                overlay_runtime,
+                overlay_partial,
+                *overlay_language,
+                *overlay_resolved,
+            );
             fsm.note_transcribing();
             set_phase(app, StatusState::Transcribing);
             let (done_tx, done_rx) = mpsc::channel();
@@ -361,9 +442,6 @@ fn show_shortcut_error(app: &AppHandle, err: &str) {
 }
 
 struct HotkeyBindings {
-    manager: GlobalHotKeyManager,
-    ptt_combo: Option<HotKey>,
-    toggle_combo: Option<HotKey>,
     ptt_id: u32,
     toggle_id: u32,
     modifier_ptt: Option<ModifierPttMonitor>,
@@ -376,9 +454,6 @@ struct HotkeyBindings {
 impl HotkeyBindings {
     fn new() -> HotkeyBindings {
         HotkeyBindings {
-            manager: GlobalHotKeyManager::new().expect("hotkeys"),
-            ptt_combo: None,
-            toggle_combo: None,
             ptt_id: 0,
             toggle_id: 0,
             modifier_ptt: None,
@@ -393,25 +468,25 @@ impl HotkeyBindings {
         self.mod_tx = Some(tx);
     }
 
-    fn pause(&mut self) {
-        self.unregister_all();
+    fn pause(&mut self, app: &AppHandle) {
+        self.unregister_all(app);
     }
 
-    fn apply(&mut self, ptt: &Shortcut, toggle: &Shortcut) -> Result<(), String> {
-        self.unregister_all();
+    fn apply(&mut self, app: &AppHandle, ptt: &Shortcut, toggle: &Shortcut) -> Result<(), String> {
+        self.unregister_all(app);
         #[cfg(all(unix, not(target_os = "macos")))]
-        if crate::linux::session::is_wayland() {
-            if let Some(tx) = self.mod_tx.clone() {
-                match crate::linux::PortalHotkeys::start(ptt, toggle, tx) {
-                    Ok(portal) => {
-                        self.portal = Some(portal);
-                        return Ok(());
-                    }
-                    Err(err) => log::warn!("Wayland portal shortcuts unavailable: {err}"),
+        if crate::linux::session::is_wayland()
+            && let Some(tx) = self.mod_tx.clone()
+        {
+            match crate::linux::PortalHotkeys::start(ptt, toggle, tx) {
+                Ok(portal) => {
+                    self.portal = Some(portal);
+                    return Ok(());
                 }
+                Err(err) => log::warn!("Wayland portal shortcuts unavailable: {err}"),
             }
         }
-        match ptt {
+        let ptt_combo = match ptt {
             Shortcut::ModifierOnly(press) => {
                 self.modifier_press = Some(*press);
                 let tx = self
@@ -422,32 +497,21 @@ impl HotkeyBindings {
                     ModifierPttMonitor::start(*press, tx)
                         .ok_or_else(|| "modifier push-to-talk unavailable".to_string())?,
                 );
+                None
             }
-            Shortcut::Combo { .. } => {
-                let hotkey = hotkey_from_shortcut(ptt)?;
-                self.ptt_id = hotkey.id;
-                self.manager
-                    .register(hotkey)
-                    .map_err(|e| format!("push-to-talk: {e}"))?;
-                self.ptt_combo = Some(hotkey);
-            }
-        }
-        let toggle_key = hotkey_from_shortcut(toggle)?;
-        self.toggle_id = toggle_key.id;
-        self.manager
-            .register(toggle_key)
-            .map_err(|e| format!("toggle: {e}"))?;
-        self.toggle_combo = Some(toggle_key);
+            Shortcut::Combo { .. } => Some(ptt.clone()),
+        };
+        let toggle = toggle.clone();
+        let ids = crate::hotkey_main::run_on_main(app, move || {
+            crate::hotkey_main::apply_combos(ptt_combo.as_ref(), &toggle)
+        })??;
+        self.ptt_id = ids.0;
+        self.toggle_id = ids.1;
         Ok(())
     }
 
-    fn unregister_all(&mut self) {
-        if let Some(h) = self.ptt_combo.take() {
-            let _ = self.manager.unregister(h);
-        }
-        if let Some(h) = self.toggle_combo.take() {
-            let _ = self.manager.unregister(h);
-        }
+    fn unregister_all(&mut self, app: &AppHandle) {
+        let _ = crate::hotkey_main::run_on_main(app, crate::hotkey_main::pause);
         self.modifier_ptt.take();
         self.modifier_press = None;
         self.ptt_id = 0;
@@ -498,15 +562,45 @@ fn finish_paste(
     hide_after_delay(app.clone(), overlay_runtime);
 }
 
-fn open_mic(rt_tx: Sender<RtCommand>, overlay_tx: Sender<Vec<f32>>) -> Result<cpal::Stream, String> {
+fn open_mic(
+    rt_tx: Sender<RtCommand>,
+    overlay_tx: Sender<Vec<f32>>,
+    mic_err_tx: Sender<()>,
+) -> Result<cpal::Stream, String> {
     let settings = SettingsStore::for_app()
         .map(|s| s.load())
         .unwrap_or_default();
     let device = resolve_input_device(&settings)?;
-    open_mic_stream(device, move |chunk| {
-        let _ = rt_tx.send(RtCommand::Audio(chunk.to_vec()));
-        let _ = overlay_tx.send(chunk.to_vec());
-    })
+    open_mic_stream(
+        device,
+        move |chunk| {
+            let _ = rt_tx.send(RtCommand::Audio(chunk.to_vec()));
+            let _ = overlay_tx.send(chunk.to_vec());
+        },
+        move || {
+            let _ = mic_err_tx.send(());
+        },
+    )
+}
+
+fn discard_recording(
+    app: &AppHandle,
+    hub: &HotkeyHub,
+    fsm: &mut HotkeyState,
+    mic: &mut Option<cpal::Stream>,
+    escape_capture: &mut Option<EscapeCapture>,
+    rt_tx: &Sender<RtCommand>,
+    overlay_runtime: &mut OverlayRuntime,
+) {
+    if let Some(esc) = escape_capture.take() {
+        drop(esc);
+    }
+    mic.take();
+    let _ = rt_tx.send(RtCommand::Cancel);
+    hub.set_activity(DictationActivity::Idle);
+    hide_immediate(app, overlay_runtime);
+    fsm.note_idle();
+    set_phase(app, StatusState::Idle);
 }
 
 fn set_recording(app: &AppHandle, mode: RecordingMode, global_escape: bool) {

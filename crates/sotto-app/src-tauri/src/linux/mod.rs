@@ -1,4 +1,6 @@
 pub mod session;
+pub mod focused_screen;
+mod x11_keymap;
 
 mod modifier_ptt;
 mod sound;
@@ -30,14 +32,6 @@ pub fn paste_transcript(
         wayland_paste::paste_transcript(raw_text, settings, settings_window_focused)
     } else {
         x11_paste::paste_transcript(raw_text, settings, settings_window_focused)
-    }
-}
-
-pub fn install_escape(cancel_tx: std::sync::mpsc::Sender<()>) -> Option<EscapeCapture> {
-    if session::is_x11() {
-        x11_escape::EscapeCapture::install(cancel_tx)
-    } else {
-        None
     }
 }
 
