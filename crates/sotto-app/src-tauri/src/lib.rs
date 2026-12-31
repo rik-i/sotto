@@ -13,7 +13,7 @@ use sotto_core::hotkey::RecordingMode;
 use sotto_core::instance::{InstanceCommand, InstanceServer};
 use sotto_core::language::{Language, LanguageMode};
 use sotto_core::paths;
-use sotto_core::settings::{Settings, SettingsStore, UiLanguage};
+use sotto_core::settings::{Settings, SettingsStore, Theme, UiLanguage};
 use sotto_core::strings::{self, text};
 
 pub mod autostart;
@@ -81,6 +81,7 @@ impl StatusState {
 
 pub(crate) struct ShellState {
     ui_language: UiLanguage,
+    theme: Theme,
     recognition_language: LanguageMode,
     status: StatusState,
     recording_mode: Option<RecordingMode>,
@@ -98,6 +99,7 @@ impl ShellState {
     fn from_settings(settings: &Settings) -> ShellState {
         ShellState {
             ui_language: settings.ui_language,
+            theme: settings.theme,
             recognition_language: settings.language,
             status: StatusState::Loading,
             recording_mode: None,
@@ -114,6 +116,7 @@ impl ShellState {
 #[derive(Serialize)]
 struct StatusView {
     catalog: std::collections::BTreeMap<String, String>,
+    theme: &'static str,
     state: StatusState,
     state_key: &'static str,
     language_label: String,
@@ -156,6 +159,7 @@ fn build_status_view(state: &ShellState) -> StatusView {
     };
     StatusView {
         catalog: strings::catalog(lang),
+        theme: state.theme.code(),
         state: state.status,
         state_key: status_state_key(state.status, state.recording_mode),
         language_label: language_label(lang, state.recognition_language),
@@ -176,6 +180,21 @@ fn build_status_view(state: &ShellState) -> StatusView {
 }
 
 /// Keeps the native window titles in the same language as the interface.
+/// Applies the in-app theme to the native windows so native controls (select popups,
+/// scrollbars) match it: AppKit's popup menus follow NSApp appearance, not CSS.
+pub(crate) fn apply_window_theme(app: &AppHandle, theme: Theme) {
+    let native = match theme {
+        Theme::System => None,
+        Theme::Light => Some(tauri::Theme::Light),
+        Theme::Dark => Some(tauri::Theme::Dark),
+    };
+    for label in [STATUS_WINDOW, SETTINGS_WINDOW, overlay::OVERLAY_WINDOW] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.set_theme(native);
+        }
+    }
+}
+
 pub(crate) fn apply_window_titles(app: &AppHandle, ui: UiLanguage) {
     if let Some(window) = app.get_webview_window(STATUS_WINDOW) {
         let _ = window.set_title(text(ui, "status.title"));
@@ -320,6 +339,12 @@ fn get_status_view(shell: State<'_, Mutex<ShellState>>) -> StatusView {
     build_status_view(&shell.lock().expect("shell state lock"))
 }
 
+/// Version from the workspace `Cargo.toml`; release tags share the same value.
+#[tauri::command]
+fn app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
 #[tauri::command]
 fn open_settings(app: AppHandle) {
     settings_window::open_settings(&app);
@@ -332,6 +357,21 @@ fn cancel_recording_from_settings(app: AppHandle) {
     if let Some(tx) = signals.0.lock().expect("cancel").clone() {
         let _ = tx.send(());
     }
+}
+
+/// Preview hook: the settings window calls this when the theme select changes, so
+/// native popups switch appearance before the change is saved.
+#[tauri::command]
+fn apply_theme(app: AppHandle, theme: String) {
+    apply_window_theme(&app, Theme::parse(&theme).unwrap_or(Theme::DEFAULT));
+}
+
+#[tauri::command]
+fn open_project_page(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url("https://github.com/rik-i/sotto", None::<&str>)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -426,10 +466,12 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
     builder
         .invoke_handler(tauri::generate_handler![
             get_status_view,
+            app_version,
             open_settings,
             settings_window::get_settings_editor,
             settings_window::get_strings_catalog,
             settings_window::save_settings,
+            settings_window::reset_settings,
             cancel_recording_from_settings,
             shortcut_capture::begin_shortcut_capture,
             shortcut_capture::cancel_shortcut_capture,
@@ -443,6 +485,8 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
             retry_models,
             quit_app,
             logging::open_logs_folder,
+            open_project_page,
+            apply_theme,
             #[cfg(target_os = "macos")]
             open_accessibility_settings,
             #[cfg(target_os = "macos")]
@@ -453,6 +497,7 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             apply_window_titles(app.handle(), settings.ui_language);
+            apply_window_theme(app.handle(), settings.theme);
             let tray_result = rebuild_tray(app.handle(), settings.ui_language);
             let tray_available = tray_result.is_ok();
             if let Err(err) = tray_result {

@@ -8,93 +8,156 @@
   </head>
   <body>
     <main class="panel settings">
-      <p id="saved-message" class="notice callout success" hidden></p>
+      <p id="saved-message" class="toast" hidden></p>
 
       <nav class="tabs" role="tablist" id="settings-tabs" aria-label="Settings sections">
-        <button type="button" class="tab" role="tab" data-tab="general" id="tab-general"></button>
-        <button type="button" class="tab" role="tab" data-tab="dictation" id="tab-dictation"></button>
-        <button type="button" class="tab" role="tab" data-tab="shortcuts" id="tab-shortcuts"></button>
-        <button type="button" class="tab" role="tab" data-tab="replacements" id="tab-replacements"></button>
+        <button type="button" class="tab" role="tab" data-tab="general" id="tab-general">
+          <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M4 8h6M14 8h6M4 16h10M18 16h2" />
+            <circle cx="12" cy="8" r="2" />
+            <circle cx="16" cy="16" r="2" />
+          </svg>
+          <span class="tab-label" id="tab-general-label"></span>
+        </button>
+        <button type="button" class="tab" role="tab" data-tab="dictation" id="tab-dictation">
+          <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <rect x="9" y="3" width="6" height="11" rx="3" />
+            <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" />
+          </svg>
+          <span class="tab-label" id="tab-dictation-label"></span>
+        </button>
+        <button type="button" class="tab" role="tab" data-tab="shortcuts" id="tab-shortcuts">
+          <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <rect x="3" y="6" width="18" height="12" rx="2" />
+            <path d="M7 10h.01M11 10h.01M15 10h.01M17.5 10h.01M8 14h8" />
+          </svg>
+          <span class="tab-label" id="tab-shortcuts-label"></span>
+        </button>
       </nav>
 
       <div class="content">
-        <section class="card tab-panel" data-panel="general" role="tabpanel">
-          <label class="field">
-            <span id="label-language"></span>
-            <select id="language"></select>
-          </label>
+        <section class="tab-panel tab-stack" data-panel="general" role="tabpanel">
+          <div class="card">
+            <label class="setting">
+              <span class="setting-label" id="label-language"></span>
+              <select id="language"></select>
+            </label>
+            <label class="setting">
+              <span class="setting-label" id="label-ui-language"></span>
+              <select id="ui-language"></select>
+            </label>
+            <label class="setting">
+              <span class="setting-label" id="label-theme"></span>
+              <select id="theme"></select>
+            </label>
+          </div>
 
-          <label class="field">
-            <span id="label-ui-language"></span>
-            <select id="ui-language"></select>
-          </label>
+          <div class="card">
+            <label class="setting">
+              <span class="setting-label" id="label-append-space"></span>
+              <input type="checkbox" id="append-space" class="switch" />
+            </label>
+            <label class="setting">
+              <span class="setting-label" id="label-sound-feedback"></span>
+              <input type="checkbox" id="sound-feedback" class="switch" />
+            </label>
+            <label class="setting">
+              <span class="setting-label" id="label-overlay-enabled"></span>
+              <input type="checkbox" id="overlay-enabled" class="switch" />
+            </label>
+            <label class="setting">
+              <span class="setting-label" id="label-autostart"></span>
+              <input type="checkbox" id="autostart" class="switch" />
+            </label>
+          </div>
 
-          <label class="field checkbox">
-            <input type="checkbox" id="append-space" />
-            <span id="label-append-space"></span>
-          </label>
-          <label class="field checkbox">
-            <input type="checkbox" id="sound-feedback" />
-            <span id="label-sound-feedback"></span>
-          </label>
-          <label class="field checkbox">
-            <input type="checkbox" id="overlay-enabled" />
-            <span id="label-overlay-enabled"></span>
-          </label>
-          <label class="field checkbox">
-            <input type="checkbox" id="autostart" />
-            <span id="label-autostart"></span>
-          </label>
+          <div class="card">
+            <div class="setting">
+              <span class="setting-label" id="label-logs"></span>
+              <button type="button" id="btn-open-logs" class="secondary small"></button>
+            </div>
+            <div class="setting">
+              <span class="setting-label" id="label-reset"></span>
+              <button type="button" id="btn-reset" class="secondary small"></button>
+            </div>
+            <div class="setting">
+              <span class="setting-label" id="label-github"></span>
+              <button type="button" id="btn-github" class="secondary small"></button>
+            </div>
+          </div>
         </section>
 
         <div class="tab-panel tab-stack" data-panel="dictation" role="tabpanel" hidden>
-          <section class="card">
-            <label class="field">
-              <span id="label-input-device"></span>
+          <section class="card card-pad">
+            <div class="card-head">
+              <svg class="section-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <rect x="9" y="3" width="6" height="11" rx="3" />
+                <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" />
+              </svg>
+              <label class="section-title" for="input-device" id="label-input-device"></label>
+            </div>
+            <div class="field-row">
               <select id="input-device"></select>
-              <div class="level-meter" aria-hidden="true">
-                <div id="level-bar" class="level-bar"></div>
-              </div>
-              <p id="input-device-note" class="notice" hidden></p>
-            </label>
+              <button type="button" id="btn-refresh-devices" class="secondary small"></button>
+            </div>
+            <div class="level-meter" aria-hidden="true">
+              <div id="level-bar" class="level-bar"></div>
+            </div>
+            <p id="input-device-note" class="notice" hidden></p>
           </section>
 
-          <section class="card test-dictation">
-            <h2 id="label-test-dictation" class="section-title"></h2>
+          <section class="card card-pad test-dictation">
+            <div class="card-head">
+              <svg class="section-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2" />
+              </svg>
+              <h2 id="label-test-dictation" class="section-title"></h2>
+            </div>
             <p id="test-dictation-hint" class="notice"></p>
             <label class="field">
-              <span id="label-test-dictation-field"></span>
+              <span id="label-test-dictation-field" class="field-label"></span>
               <textarea id="test-dictation-output" rows="6"></textarea>
             </label>
-            <p id="test-dictation-status" class="notice" hidden></p>
-            <button type="button" id="btn-test-dictation"></button>
+            <button type="button" id="btn-test-dictation" class="test-btn">
+              <svg class="test-icon icon-mic" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <rect x="9" y="3" width="6" height="11" rx="3" />
+                <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" />
+              </svg>
+              <svg class="test-icon icon-stop" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <rect x="7" y="7" width="10" height="10" rx="2" />
+              </svg>
+              <span id="btn-test-dictation-label"></span>
+            </button>
+            <p id="test-dictation-status" class="status-chip" hidden></p>
           </section>
         </div>
 
         <section class="card shortcut-block tab-panel" data-panel="shortcuts" role="tabpanel" hidden>
           <h2 class="section-title" id="label-shortcuts"></h2>
-          <div class="shortcut-row">
-            <span id="label-shortcut-ptt" class="label"></span>
-            <code id="shortcut-ptt-value"></code>
-            <button type="button" id="btn-capture-ptt" class="secondary small"></button>
+          <div class="setting">
+            <span id="label-shortcut-ptt" class="setting-label"></span>
+            <div class="shortcut-controls">
+              <code id="shortcut-ptt-value"></code>
+              <button type="button" id="btn-capture-ptt" class="secondary small"></button>
+            </div>
           </div>
-          <div class="shortcut-row">
-            <span id="label-shortcut-toggle" class="label"></span>
-            <code id="shortcut-toggle-value"></code>
-            <button type="button" id="btn-capture-toggle" class="secondary small"></button>
+          <div class="setting">
+            <span id="label-shortcut-toggle" class="setting-label"></span>
+            <div class="shortcut-controls">
+              <code id="shortcut-toggle-value"></code>
+              <button type="button" id="btn-capture-toggle" class="secondary small"></button>
+            </div>
           </div>
           <p id="shortcut-capture-hint" class="notice" hidden></p>
         </section>
 
-        <section class="card tab-panel" data-panel="replacements" role="tabpanel" hidden>
-          <h2 id="label-replacements" class="section-title"></h2>
-          <div id="replacements"></div>
-          <button type="button" id="btn-add-replacement" class="secondary small"></button>
-        </section>
       </div>
 
       <footer class="actions">
-        <button type="button" id="btn-open-logs" class="secondary"></button>
+        <span class="app-version">
+          <span id="label-version"></span>
+          <code id="app-version"></code>
+        </span>
         <button type="button" id="btn-save"></button>
       </footer>
     </main>

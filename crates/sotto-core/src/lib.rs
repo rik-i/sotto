@@ -22,5 +22,5 @@ pub mod wav;
 
 pub use language::{Language, LanguageError, LanguageMode, resolve_auto_language};
 pub use recognition::{Dictation, Recognizer, RecognitionError, Transcript, Update};
-pub use settings::{Replacement, Settings, SettingsStore, UiLanguage};
+pub use settings::{Settings, SettingsStore, Theme, UiLanguage};
 pub use shortcut::{Key, Modifier, ModifierPress, Shortcut, ShortcutError, ShortcutRole};

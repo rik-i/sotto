@@ -6,6 +6,7 @@ use tauri::{AppHandle, Manager, Wry};
 
 use sotto_core::language::{Language, LanguageMode};
 use sotto_core::settings::{SettingsStore, UiLanguage};
+use sotto_core::shortcut::{Key, Shortcut};
 use sotto_core::strings::text;
 
 use crate::tray_state::LastTranscript;
@@ -52,12 +53,13 @@ fn build_menu_for(
         None::<&str>,
     )?;
 
+    let toggle_accelerator = accelerator_for(&settings.toggle_shortcut);
     let toggle = MenuItem::with_id(
         app,
         "toggle",
         text(ui, if recording { "tray.stop" } else { "tray.start" }),
         true,
-        None::<&str>,
+        toggle_accelerator.as_deref(),
     )?;
     let paste_last = MenuItem::with_id(
         app,
@@ -185,7 +187,14 @@ fn build_menu_for(
         ],
     )?;
 
-    let quit = MenuItem::with_id(app, "quit", text(ui, "tray.quit"), true, None::<&str>)?;
+    // Standard quit equivalent: Cmd+Q on macOS, Ctrl+Q elsewhere.
+    let quit = MenuItem::with_id(
+        app,
+        "quit",
+        text(ui, "tray.quit"),
+        true,
+        Some("CmdOrCtrl+Q"),
+    )?;
 
     let sep_a = PredefinedMenuItem::separator(app)?;
     let sep_b = PredefinedMenuItem::separator(app)?;
@@ -328,6 +337,30 @@ pub fn handle_tray_event(app: &AppHandle, id: &str) {
     }
 }
 
+/// Renders a shortcut as a menu key equivalent (`Ctrl+Shift+Space`).
+///
+/// Returns `None` when the shortcut has no menu representation: a bare modifier, a
+/// right-hand-only modifier (menus cannot distinguish sides), or no modifiers at all.
+fn accelerator_for(shortcut: &Shortcut) -> Option<String> {
+    let Shortcut::Combo { modifiers, key } = shortcut else {
+        return None;
+    };
+    if modifiers.is_empty() || modifiers.iter().any(|press| press.right) {
+        return None;
+    }
+    let mut parts: Vec<String> = modifiers
+        .iter()
+        .map(|press| press.modifier.canonical_name().to_owned())
+        .collect();
+    parts.push(match key {
+        Key::Letter(c) => c.to_string(),
+        Key::Digit(d) => d.to_string(),
+        Key::F(n) => format!("F{n}"),
+        other => other.canonical_name(),
+    });
+    Some(parts.join("+"))
+}
+
 fn toggle_quick_setting(app: &AppHandle, id: &str) -> Result<(), String> {
     let mut settings = SettingsStore::for_app()
         .map(|s| s.load())
@@ -395,6 +428,24 @@ fn set_language_from_tray(app: &AppHandle, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Makes the accessory app the active application.
+///
+/// On a status-item click AppKit activates an accessory app and shows the menu in the same
+/// event cycle; if the app was not active before, the open menu (or its submenu) gets
+/// dismissed. Warming activation up front — with `ignoreOtherApps: true`, since the
+/// cooperative `activate()` does not activate an accessory app — keeps the menu open.
+#[cfg(target_os = "macos")]
+fn activate_app_for_menu() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    #[allow(deprecated)]
+    app.activateIgnoringOtherApps(true);
+}
+
 #[cfg(target_os = "macos")]
 pub fn schedule_show_menu(app: &AppHandle) {
     let handle = app.clone();
@@ -402,6 +453,7 @@ pub fn schedule_show_menu(app: &AppHandle) {
         std::thread::sleep(Duration::from_millis(15));
         let popup = handle.clone();
         let _ = handle.run_on_main_thread(move || {
+            activate_app_for_menu();
             if let Some(tray) = popup.tray_by_id("main")
                 && let Err(err) = tray.show_menu()
             {
@@ -413,10 +465,29 @@ pub fn schedule_show_menu(app: &AppHandle) {
 
 #[cfg(target_os = "macos")]
 pub fn warmup_status_item_menu() {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::NSApplication;
-    let Some(mtm) = MainThreadMarker::new() else {
-        return;
-    };
-    NSApplication::sharedApplication(mtm).activate();
+    activate_app_for_menu();
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accelerator_for_combo_uses_muda_tokens() {
+        let shortcut = Shortcut::parse("Ctrl+Shift+Space").unwrap();
+        assert_eq!(accelerator_for(&shortcut).as_deref(), Some("Ctrl+Shift+Space"));
+
+        let toggle = Shortcut::parse("Ctrl+Alt+Space").unwrap();
+        let rendered = accelerator_for(&toggle).unwrap();
+        assert!(rendered.starts_with("Ctrl+"), "{rendered}");
+        assert!(rendered.ends_with("+Space"), "{rendered}");
+
+        let letter = Shortcut::parse("Ctrl+Shift+A").unwrap();
+        assert_eq!(accelerator_for(&letter).as_deref(), Some("Ctrl+Shift+A"));
+    }
+
+    #[test]
+    fn accelerator_for_skips_modifier_only_and_right_handed() {
+        assert_eq!(accelerator_for(&Shortcut::parse("Right Ctrl").unwrap()), None);
+        assert_eq!(accelerator_for(&Shortcut::parse("Right Ctrl+Space").unwrap()), None);
+    }
 }

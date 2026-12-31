@@ -15,7 +15,7 @@ Tray app for local dictation on the TinyASR `en-ru-uk` pack. Models download on 
 ## Windows and tray
 
 - **Status** — phase (model load, recording, transcribing, pasting, error), partial text, notices (Wayland, local Esc, etc.).
-- **Settings** — tabs: General (recognition and interface language, append space, sounds, overlay, autostart), Dictation (microphone with a level meter, test dictation), Shortcuts, Replacements; open logs folder.
+- **Settings** — tabs: General (recognition and interface language, append space, sounds, overlay, autostart, logs folder), Dictation (microphone with a level meter, test dictation), Shortcuts.
 - **Tray** — status, settings, recognition language submenu, toggle, cancel, paste last transcript, quit.
 
 Tray glyph: template idle, teal while recording, red on error.
@@ -26,7 +26,7 @@ When enabled, a small click-through pill at the bottom of the screen during dict
 
 ## Paste and clipboard
 
-Committed text runs through configured replacements and optional trailing space. Paste targets the focused app; the previous clipboard snapshot restores unless the user copied something else during the settle delay (~500 ms). Failed injection leaves the transcript on the clipboard and shows an error.
+Committed text gets an optional trailing space. Paste targets the focused app; the previous clipboard snapshot restores unless the user copied something else during the settle delay (~500 ms). Failed injection leaves the transcript on the clipboard and shows an error.
 
 Paste is skipped when a Sotto settings window is focused; the transcript is still placed on the clipboard.
 

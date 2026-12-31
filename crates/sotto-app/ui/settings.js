@@ -13,23 +13,35 @@ const UI_LABEL_KEYS = {
   en: "ui_language.en",
   ru: "ui_language.ru",
 };
+const THEME_KEYS = ["system", "light", "dark"];
+const THEME_LABEL_KEYS = {
+  system: "theme.system",
+  light: "theme.light",
+  dark: "theme.dark",
+};
 
 function applyCatalogLabels(c) {
   document.getElementById("label-input-device").textContent = c["settings.input_device"];
   document.getElementById("label-language").textContent = c["settings.language"];
   document.getElementById("label-ui-language").textContent = c["settings.ui_language"];
+  document.getElementById("label-theme").textContent = c["settings.theme"];
+  document.getElementById("label-github").textContent = c["settings.github"];
+  document.getElementById("btn-github").textContent = c["settings.open_github"];
   document.getElementById("label-append-space").textContent = c["settings.append_space"];
   document.getElementById("label-sound-feedback").textContent = c["settings.sound_feedback"];
   document.getElementById("label-overlay-enabled").textContent = c["settings.overlay_enabled"];
   document.getElementById("label-autostart").textContent = c["settings.autostart"];
+  document.getElementById("label-logs").textContent = c["settings.logs"];
+  document.getElementById("label-version").textContent = c["settings.version"];
   document.getElementById("btn-open-logs").textContent = c["settings.open_logs"];
-  document.getElementById("label-replacements").textContent = c["settings.replacements"];
-  document.getElementById("btn-add-replacement").textContent = c["settings.add_replacement"];
+  document.getElementById("label-reset").textContent = c["settings.reset"];
+  document.getElementById("btn-reset").textContent = c["settings.reset.button"];
+  document.getElementById("btn-refresh-devices").textContent =
+    c["settings.input_device.refresh"];
   document.getElementById("btn-save").textContent = c["settings.save"];
-  document.getElementById("tab-general").textContent = c["settings.tab.general"];
-  document.getElementById("tab-dictation").textContent = c["settings.tab.dictation"];
-  document.getElementById("tab-shortcuts").textContent = c["settings.tab.shortcuts"];
-  document.getElementById("tab-replacements").textContent = c["settings.tab.replacements"];
+  document.getElementById("tab-general-label").textContent = c["settings.tab.general"];
+  document.getElementById("tab-dictation-label").textContent = c["settings.tab.dictation"];
+  document.getElementById("tab-shortcuts-label").textContent = c["settings.tab.shortcuts"];
   document.getElementById("label-shortcuts").textContent = c["settings.shortcuts"];
   document.getElementById("label-shortcut-ptt").textContent = c["settings.shortcut.ptt"];
   document.getElementById("label-shortcut-toggle").textContent = c["settings.shortcut.toggle"];
@@ -109,38 +121,6 @@ function fillSelect(select, keys, catalog, labelKeys) {
   }
 }
 
-function replacementRow(catalog, row = { from: "", to: "" }) {
-  const wrap = document.createElement("div");
-  wrap.className = "replacement-row";
-
-  const fromLabel = document.createElement("span");
-  fromLabel.className = "label";
-  fromLabel.textContent = catalog["settings.replacement_from"];
-
-  const fromInput = document.createElement("input");
-  fromInput.type = "text";
-  fromInput.value = row.from;
-  fromInput.dataset.field = "from";
-
-  const toLabel = document.createElement("span");
-  toLabel.className = "label";
-  toLabel.textContent = catalog["settings.replacement_to"];
-
-  const toInput = document.createElement("input");
-  toInput.type = "text";
-  toInput.value = row.to;
-  toInput.dataset.field = "to";
-
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.className = "secondary";
-  remove.textContent = catalog["settings.remove_replacement"];
-  remove.addEventListener("click", () => wrap.remove());
-
-  wrap.append(fromLabel, fromInput, toLabel, toInput, remove);
-  return wrap;
-}
-
 function updateCaptureUi() {
   const hint = document.getElementById("shortcut-capture-hint");
   if (capturing) {
@@ -174,14 +154,18 @@ document.getElementById("settings-tabs").addEventListener("click", (event) => {
 
 function showTestDictationStatus(c) {
   const status = document.getElementById("test-dictation-status");
+  status.classList.toggle("recording", false);
+  status.classList.toggle("error", false);
   if (testDictationActive) {
     status.hidden = false;
+    status.classList.add("recording");
     const recording = c["settings.test_dictation.recording"] ?? "";
     status.textContent = testDictationPartial
       ? `${recording} ${testDictationPartial}`.trim()
       : recording;
   } else if (testDictationError) {
     status.hidden = false;
+    status.classList.add("error");
     status.textContent = testDictationError;
   } else {
     status.hidden = true;
@@ -189,22 +173,43 @@ function showTestDictationStatus(c) {
   }
 }
 
-async function syncTestDictationUi(c = catalogCache) {
-  testDictationActive = await invoke("settings_dictation_test_active");
-  const btn = document.getElementById("btn-test-dictation");
-  const labelKey = testDictationActive
-    ? "settings.test_dictation.stop"
-    : "settings.test_dictation.start";
-  btn.textContent = c[labelKey] ?? labelKey;
-  btn.classList.toggle("recording", testDictationActive);
-  showTestDictationStatus(c);
+function renderShortcut(el, shortcut) {
+  el.replaceChildren();
+  const parts = String(shortcut ?? "")
+    .split("+")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  for (const part of parts) {
+    const key = document.createElement("kbd");
+    key.textContent = part;
+    el.appendChild(key);
+  }
 }
 
-async function applyEditorView(view) {
+let savedSnapshot = "";
+
+function formState() {
+  return JSON.stringify({
+    language: document.getElementById("language").value,
+    ui_language: document.getElementById("ui-language").value,
+    theme: document.getElementById("theme").value,
+    append_space: document.getElementById("append-space").checked,
+    sound_feedback: document.getElementById("sound-feedback").checked,
+    overlay_enabled: document.getElementById("overlay-enabled").checked,
+    autostart: document.getElementById("autostart").checked,
+    input_device: document.getElementById("input-device").value || "",
+  });
+}
+
+function updateDirty() {
+  const dirty = formState() !== savedSnapshot;
+  const btn = document.getElementById("btn-save");
+  btn.disabled = !dirty;
+  btn.classList.toggle("dirty", dirty);
+}
+
+function fillDeviceSelect(view, selected) {
   const c = view.catalog;
-  catalogCache = c;
-  document.documentElement.lang = view.ui_language;
-  applyCatalogLabels(c);
   const deviceSelect = document.getElementById("input-device");
   deviceSelect.replaceChildren();
   const defOpt = document.createElement("option");
@@ -217,7 +222,10 @@ async function applyEditorView(view) {
     opt.textContent = dev.is_default ? `${dev.name} *` : dev.name;
     deviceSelect.appendChild(opt);
   }
-  deviceSelect.value = view.input_device ?? "";
+  deviceSelect.value = selected ?? "";
+  if (deviceSelect.value !== (selected ?? "")) {
+    deviceSelect.value = "";
+  }
   const note = document.getElementById("input-device-note");
   if (view.input_device_note) {
     note.hidden = false;
@@ -226,26 +234,50 @@ async function applyEditorView(view) {
     note.hidden = true;
     note.textContent = "";
   }
+}
 
-  document.getElementById("shortcut-ptt-value").textContent = view.push_to_talk_shortcut;
-  document.getElementById("shortcut-toggle-value").textContent = view.toggle_shortcut;
+async function syncTestDictationUi(c = catalogCache) {
+  testDictationActive = await invoke("settings_dictation_test_active");
+  const btn = document.getElementById("btn-test-dictation");
+  const labelKey = testDictationActive
+    ? "settings.test_dictation.stop"
+    : "settings.test_dictation.start";
+  document.getElementById("btn-test-dictation-label").textContent =
+    c[labelKey] ?? labelKey;
+  btn.classList.toggle("recording", testDictationActive);
+  showTestDictationStatus(c);
+}
+
+async function applyEditorView(view) {
+  const c = view.catalog;
+  catalogCache = c;
+  document.documentElement.lang = view.ui_language;
+  document.documentElement.dataset.theme = view.theme;
+  applyCatalogLabels(c);
+  fillDeviceSelect(view, view.input_device ?? "");
+
+  renderShortcut(
+    document.getElementById("shortcut-ptt-value"),
+    view.push_to_talk_shortcut,
+  );
+  renderShortcut(
+    document.getElementById("shortcut-toggle-value"),
+    view.toggle_shortcut,
+  );
 
   const langSelect = document.getElementById("language");
   const uiSelect = document.getElementById("ui-language");
+  const themeSelect = document.getElementById("theme");
   fillSelect(langSelect, LANG_KEYS, c, LANG_LABEL_KEYS);
   fillSelect(uiSelect, UI_KEYS, c, UI_LABEL_KEYS);
+  fillSelect(themeSelect, THEME_KEYS, c, THEME_LABEL_KEYS);
   langSelect.value = view.language;
   uiSelect.value = view.ui_language;
+  themeSelect.value = view.theme;
   document.getElementById("append-space").checked = view.append_space;
   document.getElementById("sound-feedback").checked = view.sound_feedback;
   document.getElementById("overlay-enabled").checked = view.overlay_enabled;
   document.getElementById("autostart").checked = view.autostart;
-
-  const list = document.getElementById("replacements");
-  list.replaceChildren();
-  for (const row of view.replacements) {
-    list.appendChild(replacementRow(c, row));
-  }
 
   const saved = document.getElementById("saved-message");
   if (view.message) {
@@ -256,6 +288,8 @@ async function applyEditorView(view) {
     saved.textContent = "";
   }
   updateCaptureUi();
+  savedSnapshot = formState();
+  updateDirty();
   await syncTestDictationUi(c);
 }
 
@@ -270,9 +304,16 @@ document.getElementById("ui-language").addEventListener("change", async (event) 
     const c = await invoke("get_strings_catalog", { uiLanguage: ui });
     catalogCache = c;
     applyCatalogLabels(c);
-    fillSelect(document.getElementById("language"), LANG_KEYS, c, LANG_LABEL_KEYS);
+    const langSelect = document.getElementById("language");
+    const themeSelect = document.getElementById("theme");
+    const language = langSelect.value;
+    const theme = themeSelect.value;
+    fillSelect(langSelect, LANG_KEYS, c, LANG_LABEL_KEYS);
     fillSelect(document.getElementById("ui-language"), UI_KEYS, c, UI_LABEL_KEYS);
+    fillSelect(themeSelect, THEME_KEYS, c, THEME_LABEL_KEYS);
+    langSelect.value = language;
     document.getElementById("ui-language").value = ui;
+    themeSelect.value = theme;
     updateCaptureUi();
   } catch (err) {
     console.error(err);
@@ -282,6 +323,15 @@ document.getElementById("ui-language").addEventListener("change", async (event) 
 
 document.getElementById("btn-open-logs").addEventListener("click", () => {
   invoke("open_logs_folder").catch(console.error);
+});
+
+document.getElementById("btn-github").addEventListener("click", () => {
+  invoke("open_project_page").catch(console.error);
+});
+
+document.getElementById("theme").addEventListener("change", (event) => {
+  document.documentElement.dataset.theme = event.target.value;
+  invoke("apply_theme", { theme: event.target.value }).catch(console.error);
 });
 
 document.getElementById("btn-test-dictation").addEventListener("click", async () => {
@@ -333,29 +383,17 @@ document.getElementById("btn-capture-toggle").addEventListener("click", async ()
   updateCaptureUi();
 });
 
-document.getElementById("btn-add-replacement").addEventListener("click", async () => {
-  const view = await invoke("get_settings_editor");
-  document
-    .getElementById("replacements")
-    .appendChild(replacementRow(view.catalog));
-});
-
 document.getElementById("btn-save").addEventListener("click", async () => {
-  const replacements = [...document.querySelectorAll(".replacement-row")].map((row) => {
-    const from = row.querySelector('[data-field="from"]').value;
-    const to = row.querySelector('[data-field="to"]').value;
-    return { from, to };
-  });
   const view = await invoke("save_settings", {
     patch: {
       language: document.getElementById("language").value,
       ui_language: document.getElementById("ui-language").value,
+      theme: document.getElementById("theme").value,
       append_space: document.getElementById("append-space").checked,
       sound_feedback: document.getElementById("sound-feedback").checked,
       overlay_enabled: document.getElementById("overlay-enabled").checked,
       autostart: document.getElementById("autostart").checked,
       input_device: document.getElementById("input-device").value || null,
-      replacements,
     },
   });
   await applyEditorView(view);
@@ -435,8 +473,61 @@ document.getElementById("input-device").addEventListener("change", () => {
   restartMeter();
 });
 
+document.querySelector(".settings .content").addEventListener("input", updateDirty);
+document.querySelector(".settings .content").addEventListener("change", updateDirty);
+
+document.getElementById("btn-refresh-devices").addEventListener("click", async () => {
+  try {
+    const view = await invoke("get_settings_editor");
+    fillDeviceSelect(view, document.getElementById("input-device").value);
+    updateDirty();
+    restartMeter();
+  } catch (err) {
+    console.error(err);
+  }
+});
+
+let resetArmed = false;
+let resetTimer = null;
+
+function disarmReset() {
+  resetArmed = false;
+  if (resetTimer) {
+    clearTimeout(resetTimer);
+    resetTimer = null;
+  }
+  const btn = document.getElementById("btn-reset");
+  btn.classList.remove("danger");
+  btn.textContent = catalogCache["settings.reset.button"] ?? "";
+}
+
+document.getElementById("btn-reset").addEventListener("click", async () => {
+  const btn = document.getElementById("btn-reset");
+  if (!resetArmed) {
+    resetArmed = true;
+    btn.classList.add("danger");
+    btn.textContent = catalogCache["settings.reset.confirm"] ?? "";
+    resetTimer = setTimeout(disarmReset, 4000);
+    return;
+  }
+  disarmReset();
+  try {
+    const view = await invoke("reset_settings");
+    await applyEditorView(view);
+  } catch (err) {
+    console.error(err);
+  }
+});
+
+async function loadVersion() {
+  const el = document.getElementById("app-version");
+  if (!el) return;
+  el.textContent = await invoke("app_version");
+}
+
 showTab(activeTab);
 
+loadVersion().catch(console.error);
 refresh()
   .then(() => restartMeter())
   .catch(console.error);

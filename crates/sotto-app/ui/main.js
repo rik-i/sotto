@@ -3,6 +3,7 @@ const { listen } = window.__TAURI__.event;
 
 async function refresh() {
   const view = await invoke("get_status_view");
+  document.documentElement.dataset.theme = view.theme;
   document.getElementById("title").textContent = view.catalog["status.title"];
   document.getElementById("state").textContent = view.catalog[view.state_key];
   document.getElementById("state").className = `state state-${view.state}`;

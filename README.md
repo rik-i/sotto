@@ -12,7 +12,7 @@ runs on-device after the models are downloaded on first launch.
   dot, FFT spectrum bars, the last partial words, and a language badge.
 - Settings window with tabs: **General** (languages, append space, sounds, overlay,
   autostart), **Dictation** (microphone with a level meter and a test-dictation button),
-  **Shortcuts**, **Replacements**.
+  **Shortcuts**.
 - Tray menu: status, settings, recognition-language submenu, toggle, cancel, paste last
   transcript, quit.
 - Clipboard snapshot/restore around paste, sound cues, notifications, autostart, logs,
@@ -25,8 +25,8 @@ Product overview: [docs/overview.md](docs/overview.md) · [docs/ru/overview.md](
 ## Workspace
 
 - `crates/sotto-core` — headless core: language settings, the recognition seam (audio in,
-  committed transcript out), the overlay spectrum, post-processing (text replacements,
-  trailing space), a minimal WAV reader, app data paths.
+  committed transcript out), the overlay spectrum, post-processing (optional trailing
+  space), a minimal WAV reader, app data paths.
 - `crates/sotto-app` — Tauri 2 desktop app: tray, global hotkeys, recording overlay,
   status and settings windows, paste, sounds. Frontend in `crates/sotto-app/ui`, Rust in
   `crates/sotto-app/src-tauri`.
@@ -96,4 +96,4 @@ label; the issues carry the acceptance checklists.
 
 | Status | Tickets | GitHub |
 |--------|---------|--------|
-| **Done** | 01–23 — recognition seam through overlay, tray, notifications, autostart, logs, CLI, Windows, Linux/X11, Wayland, paste, i18n, replacements | [#1–#23](https://github.com/rik-i/sotto/issues?q=is%3Aissue+label%3Aroadmap) |
+| **Done** | 01–23 — recognition seam through overlay, tray, notifications, autostart, logs, CLI, Windows, Linux/X11, Wayland, paste, i18n | [#1–#23](https://github.com/rik-i/sotto/issues?q=is%3Aissue+label%3Aroadmap) |

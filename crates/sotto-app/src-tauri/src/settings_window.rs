@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use sotto_core::language::LanguageMode;
-use sotto_core::settings::{Replacement, Settings, SettingsStore, UiLanguage};
+use sotto_core::settings::{Settings, SettingsStore, Theme, UiLanguage};
 
 use crate::audio_devices::{device_fallback_note, list_input_devices};
 use sotto_core::strings::{self, text};
@@ -23,11 +23,11 @@ pub(crate) struct SettingsEditorView {
     catalog: std::collections::BTreeMap<String, String>,
     language: String,
     ui_language: String,
+    theme: String,
     append_space: bool,
     sound_feedback: bool,
     overlay_enabled: bool,
     autostart: bool,
-    replacements: Vec<ReplacementRow>,
     push_to_talk_shortcut: String,
     toggle_shortcut: String,
     input_device: Option<String>,
@@ -36,21 +36,15 @@ pub(crate) struct SettingsEditorView {
     message: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
-pub(crate) struct ReplacementRow {
-    from: String,
-    to: String,
-}
-
 #[derive(Deserialize)]
 pub(crate) struct SettingsPatch {
     language: String,
     ui_language: String,
+    theme: String,
     append_space: bool,
     sound_feedback: bool,
     overlay_enabled: bool,
     autostart: bool,
-    replacements: Vec<ReplacementRow>,
     input_device: Option<String>,
 }
 
@@ -84,19 +78,12 @@ pub(crate) fn save_settings(
     current.language = LanguageMode::parse(&patch.language).map_err(|e| e.to_string())?;
     current.ui_language = UiLanguage::parse(&patch.ui_language)
         .ok_or_else(|| "invalid ui_language".to_owned())?;
+    current.theme = Theme::parse(&patch.theme).ok_or_else(|| "invalid theme".to_owned())?;
     current.append_space = patch.append_space;
     current.sound_feedback = patch.sound_feedback;
     current.overlay_enabled = patch.overlay_enabled;
     current.autostart = patch.autostart;
     current.input_device = patch.input_device.filter(|id| !id.is_empty());
-    current.replacements = patch
-        .replacements
-        .into_iter()
-        .map(|r| Replacement {
-            from: r.from,
-            to: r.to,
-        })
-        .collect();
     let store = SettingsStore::for_app().ok_or_else(|| "settings path unavailable".to_owned())?;
     store.save(&current).map_err(|e| e.to_string())?;
     if let Err(err) = crate::autostart::sync_autostart(&app, current.autostart) {
@@ -105,8 +92,10 @@ pub(crate) fn save_settings(
     {
         let mut shell = shell.lock().expect("shell");
         shell.ui_language = current.ui_language;
+        shell.theme = current.theme;
         shell.recognition_language = current.language;
     }
+    crate::apply_window_theme(&app, current.theme);
     if prev_ui != current.ui_language {
         crate::apply_window_titles(&app, current.ui_language);
         rebuild_tray(&app, current.ui_language).map_err(|e| e.to_string())?;
@@ -115,6 +104,33 @@ pub(crate) fn save_settings(
     Ok(build_editor(
         &current,
         Some(text(current.ui_language, "settings.saved").to_owned()),
+    ))
+}
+
+#[tauri::command]
+pub(crate) fn reset_settings(
+    app: AppHandle,
+    shell: State<'_, Mutex<ShellState>>,
+) -> Result<SettingsEditorView, String> {
+    let defaults = Settings::default().repaired_for_platform();
+    let store = SettingsStore::for_app().ok_or_else(|| "settings path unavailable".to_owned())?;
+    store.save(&defaults).map_err(|e| e.to_string())?;
+    if let Err(err) = crate::autostart::sync_autostart(&app, defaults.autostart) {
+        log::warn!("autostart: {err}");
+    }
+    {
+        let mut shell = shell.lock().expect("shell");
+        shell.ui_language = defaults.ui_language;
+        shell.theme = defaults.theme;
+        shell.recognition_language = defaults.language;
+    }
+    crate::apply_window_titles(&app, defaults.ui_language);
+    crate::apply_window_theme(&app, defaults.theme);
+    rebuild_tray(&app, defaults.ui_language).map_err(|e| e.to_string())?;
+    refresh_all_windows(&app);
+    Ok(build_editor(
+        &defaults,
+        Some(text(defaults.ui_language, "settings.saved").to_owned()),
     ))
 }
 
@@ -128,6 +144,12 @@ pub(crate) fn open_settings(app: &AppHandle) {
         .map(|shell| shell.ui_language)
         .unwrap_or(sotto_core::settings::UiLanguage::DEFAULT);
     crate::apply_window_titles(app, ui);
+    let theme = app
+        .state::<Mutex<ShellState>>()
+        .lock()
+        .map(|shell| shell.theme)
+        .unwrap_or(sotto_core::settings::Theme::DEFAULT);
+    crate::apply_window_theme(app, theme);
     let _ = window.show();
     let _ = window.set_focus();
     let _ = window.emit("settings-refresh", ());
@@ -139,18 +161,11 @@ fn build_editor(settings: &Settings, message: Option<String>) -> SettingsEditorV
         catalog: strings::catalog(lang),
         language: settings.language.to_string(),
         ui_language: settings.ui_language.code().to_owned(),
+        theme: settings.theme.code().to_owned(),
         append_space: settings.append_space,
         sound_feedback: settings.sound_feedback,
         overlay_enabled: settings.overlay_enabled,
         autostart: settings.autostart,
-        replacements: settings
-            .replacements
-            .iter()
-            .map(|r| ReplacementRow {
-                from: r.from.clone(),
-                to: r.to.clone(),
-            })
-            .collect(),
         push_to_talk_shortcut: settings.push_to_talk_shortcut.to_string(),
         toggle_shortcut: settings.toggle_shortcut.to_string(),
         input_device: settings.input_device.clone(),

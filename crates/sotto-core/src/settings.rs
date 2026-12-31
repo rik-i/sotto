@@ -47,11 +47,36 @@ impl fmt::Display for UiLanguage {
     }
 }
 
-/// One text-replacement entry: `from` is replaced by `to` in the committed text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Replacement {
-    pub from: String,
-    pub to: String,
+/// UI colour theme; `System` follows the OS appearance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Theme {
+    System,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub const DEFAULT: Theme = Theme::System;
+
+    pub const ALL: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Theme::System => "system",
+            Theme::Light => "light",
+            Theme::Dark => "dark",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Theme> {
+        Theme::ALL.into_iter().find(|theme| theme.code() == value)
+    }
+}
+
+impl fmt::Display for Theme {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.code())
+    }
 }
 
 /// Everything the app persists between launches.
@@ -61,6 +86,8 @@ pub struct Settings {
     pub language: LanguageMode,
     /// Interface language: `en` or `ru`.
     pub ui_language: UiLanguage,
+    /// UI colour theme: `system`, `light`, or `dark`.
+    pub theme: Theme,
     pub push_to_talk_shortcut: Shortcut,
     pub toggle_shortcut: Shortcut,
     /// Capture device id; `None` means the system default device.
@@ -69,7 +96,6 @@ pub struct Settings {
     pub sound_feedback: bool,
     pub overlay_enabled: bool,
     pub append_space: bool,
-    pub replacements: Vec<Replacement>,
 }
 
 impl Default for Settings {
@@ -77,6 +103,7 @@ impl Default for Settings {
         Settings {
             language: LanguageMode::DEFAULT,
             ui_language: UiLanguage::DEFAULT,
+            theme: Theme::DEFAULT,
             push_to_talk_shortcut: shortcut::default_push_to_talk(),
             toggle_shortcut: shortcut::default_toggle(),
             input_device: None,
@@ -84,7 +111,6 @@ impl Default for Settings {
             sound_feedback: true,
             overlay_enabled: true,
             append_space: false,
-            replacements: Vec::new(),
         }
     }
 }
@@ -137,6 +163,11 @@ impl Settings {
             .and_then(UiLanguage::parse)
             .unwrap_or(defaults.ui_language);
 
+        let theme = get("theme")
+            .and_then(Value::as_str)
+            .and_then(Theme::parse)
+            .unwrap_or(defaults.theme);
+
         let push_to_talk_shortcut = parse_shortcut(
             get("push_to_talk_shortcut"),
             ShortcutRole::PushToTalk,
@@ -161,14 +192,10 @@ impl Settings {
             get(key).and_then(Value::as_bool).unwrap_or(default)
         };
 
-        let replacements = get("replacements")
-            .and_then(Value::as_array)
-            .map(|list| parse_replacements(list))
-            .unwrap_or(defaults.replacements.clone());
-
         Settings {
             language,
             ui_language,
+            theme,
             push_to_talk_shortcut,
             toggle_shortcut,
             input_device,
@@ -176,7 +203,6 @@ impl Settings {
             sound_feedback: bool_or("sound_feedback", defaults.sound_feedback),
             overlay_enabled: bool_or("overlay_enabled", defaults.overlay_enabled),
             append_space: bool_or("append_space", defaults.append_space),
-            replacements,
         }
     }
 
@@ -193,6 +219,7 @@ impl Settings {
         let mut object = Map::new();
         object.insert("language".into(), Value::String(self.language.to_string()));
         object.insert("ui_language".into(), Value::String(self.ui_language.to_string()));
+        object.insert("theme".into(), Value::String(self.theme.to_string()));
         object.insert(
             "push_to_talk_shortcut".into(),
             Value::String(self.push_to_talk_shortcut.to_string()),
@@ -208,17 +235,6 @@ impl Settings {
         object.insert("sound_feedback".into(), Value::Bool(self.sound_feedback));
         object.insert("overlay_enabled".into(), Value::Bool(self.overlay_enabled));
         object.insert("append_space".into(), Value::Bool(self.append_space));
-        let replacements = self
-            .replacements
-            .iter()
-            .map(|r| {
-                let mut entry = Map::new();
-                entry.insert("from".into(), Value::String(r.from.clone()));
-                entry.insert("to".into(), Value::String(r.to.clone()));
-                Value::Object(entry)
-            })
-            .collect();
-        object.insert("replacements".into(), Value::Array(replacements));
         Value::Object(object)
     }
 
@@ -233,21 +249,6 @@ fn parse_shortcut(value: Option<&Value>, role: ShortcutRole, default: Shortcut) 
         .and_then(Value::as_str)
         .and_then(|text| Shortcut::parse_for(text, role).ok())
         .unwrap_or(default)
-}
-
-/// Keeps well-formed entries with a non-empty `from`; everything else is dropped.
-fn parse_replacements(list: &[Value]) -> Vec<Replacement> {
-    list.iter()
-        .filter_map(Value::as_object)
-        .filter_map(|entry| {
-            let from = entry.get("from")?.as_str()?;
-            let to = entry.get("to")?.as_str()?;
-            (!from.is_empty()).then(|| Replacement {
-                from: from.to_owned(),
-                to: to.to_owned(),
-            })
-        })
-        .collect()
 }
 
 /// The settings file in the app data directory.
@@ -325,6 +326,7 @@ mod tests {
         let s = Settings::default();
         assert_eq!(s.language, LanguageMode::Fixed(Language::Ru));
         assert_eq!(s.ui_language, UiLanguage::En);
+        assert_eq!(s.theme, Theme::System);
         assert_eq!(s.push_to_talk_shortcut.to_string(), "Ctrl+Shift+Space");
         let expected_toggle = if cfg!(target_os = "macos") {
             "Ctrl+Option+Space"
@@ -337,7 +339,6 @@ mod tests {
         assert!(s.sound_feedback);
         assert!(s.overlay_enabled);
         assert!(!s.append_space);
-        assert!(s.replacements.is_empty());
     }
 
     #[test]
@@ -367,6 +368,16 @@ mod tests {
         assert_eq!(parse(json!({"ui_language": "ru"})).ui_language, UiLanguage::Ru);
         for bad in [json!({"ui_language": "de"}), json!({"ui_language": "EN"}), json!({"ui_language": 1}), json!({})] {
             assert_eq!(parse(bad).ui_language, UiLanguage::En);
+        }
+    }
+
+    #[test]
+    fn theme_accepts_three_values_and_defaults_to_system() {
+        assert_eq!(parse(json!({"theme": "system"})).theme, Theme::System);
+        assert_eq!(parse(json!({"theme": "light"})).theme, Theme::Light);
+        assert_eq!(parse(json!({"theme": "dark"})).theme, Theme::Dark);
+        for bad in [json!({"theme": "Dark"}), json!({"theme": "auto"}), json!({"theme": 1}), json!({})] {
+            assert_eq!(parse(bad).theme, Theme::System);
         }
     }
 
@@ -482,34 +493,11 @@ mod tests {
     }
 
     #[test]
-    fn replacements_keep_valid_entries_and_drop_empty_from() {
-        let s = parse(json!({
-            "replacements": [
-                {"from": "sotto", "to": "Sotto"},
-                {"from": "", "to": "x"},
-                {"from": "delete me", "to": ""},
-                {"from": "only from"},
-                {"to": "no from"},
-                "not an object",
-                {"from": 5, "to": "x"},
-            ]
-        }));
-        assert_eq!(
-            s.replacements,
-            vec![
-                Replacement { from: "sotto".into(), to: "Sotto".into() },
-                Replacement { from: "delete me".into(), to: String::new() },
-            ]
-        );
-
-        assert!(parse(json!({"replacements": "nope"})).replacements.is_empty());
-    }
-
-    #[test]
     fn json_round_trip_keeps_every_field() {
         let settings = Settings {
             language: LanguageMode::Auto,
             ui_language: UiLanguage::Ru,
+            theme: Theme::Dark,
             push_to_talk_shortcut: Shortcut::parse("Right Ctrl").unwrap(),
             toggle_shortcut: Shortcut::parse("Ctrl+Alt+Space").unwrap(),
             input_device: Some("USB Mic".into()),
@@ -517,12 +505,12 @@ mod tests {
             sound_feedback: false,
             overlay_enabled: false,
             append_space: true,
-            replacements: vec![Replacement { from: "a b".into(), to: "c".into() }],
         };
         let value = settings.to_json_value();
         for key in [
             "language",
             "ui_language",
+            "theme",
             "push_to_talk_shortcut",
             "toggle_shortcut",
             "input_device",
@@ -530,11 +518,9 @@ mod tests {
             "sound_feedback",
             "overlay_enabled",
             "append_space",
-            "replacements",
         ] {
             assert!(value.get(key).is_some(), "missing {key}");
         }
-        assert_eq!(value["replacements"][0], json!({"from": "a b", "to": "c"}));
         assert_eq!(Settings::from_json_value(&value), settings);
         assert_eq!(Settings::from_json_str(&settings.to_json_string()), settings);
 
