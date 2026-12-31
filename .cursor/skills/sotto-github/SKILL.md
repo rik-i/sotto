@@ -2,8 +2,9 @@
 name: sotto-github
 description: >-
   GitHub для репозитория Sotto (rik-i/sotto): push/PR, issues, Projects v2 «sotto»,
-  gh CLI и аутентификация. Use when the user mentions GitHub, gh, push, pull request,
-  issue, project board, or work with github.com/rik-i/sotto.
+  релизы и бамп версии, gh CLI и аутентификация. Use when the user mentions GitHub, gh,
+  push, pull request, issue, project board, release, version tag, or work with
+  github.com/rik-i/sotto.
 ---
 
 # Sotto — GitHub
@@ -105,6 +106,30 @@ gh project item-add 1 --owner rik-i --url https://github.com/rik-i/sotto/issues/
 В проекте также привязан `rik-i/python-an` — новые issues для Sotto создавать только
 в **`rik-i/sotto`**, не путать репозитории.
 
+## Релизы и версия
+
+Версия живёт в двух файлах: `version = "X.Y.Z"` в `[workspace.package]` корневого
+`Cargo.toml` и `"version"` в `crates/sotto-app/src-tauri/tauri.conf.json`. Руками не
+править — только скриптом, он же обновляет `Cargo.lock`:
+
+```bash
+scripts/bump-version.sh 0.2.0        # semver; пререлиз через дефис: 0.2.0-beta.1
+git commit -am "release: v0.2.0"
+git tag v0.2.0
+git push --follow-tags               # push — только по явной просьбе пользователя
+```
+
+- Скрипт проверяет формат semver, меняет версию только в `[workspace.package]`
+  (не в `[workspace.dependencies]`) и пересчитывает `Cargo.lock` через `cargo metadata`.
+- Тег — источник истины для релиза: `.github/workflows/release.yml` на push тега
+  `v*` собирает macOS (arm64 + x86_64), Linux и Windows через `tauri-apps/tauri-action@v0`
+  и создаёт **черновик** GitHub Release. Теги с дефисом (`v0.2.0-beta.1`) — prerelease.
+  Черновик нужно проверить и опубликовать вручную в UI.
+- Версия в приложении: команда `app_version` в `crates/sotto-app/src-tauri/src/lib.rs`
+  (`env!("CARGO_PKG_VERSION")`) → строка «Version / Версия» в подвале окна настроек.
+  Показывается та же версия, что в теге, потому что обе идут из
+  `tauri.conf.json` / `Cargo.toml`, синхронизированных скриптом.
+
 ## Быстрые ссылки
 
 | Что | URL |
@@ -113,6 +138,7 @@ gh project item-add 1 --owner rik-i --url https://github.com/rik-i/sotto/issues/
 | Project | https://github.com/users/rik-i/projects/1 |
 | Новый issue | https://github.com/rik-i/sotto/issues/new |
 | Actions | https://github.com/rik-i/sotto/actions |
+| Releases | https://github.com/rik-i/sotto/releases |
 
 ## Ограничения
 
