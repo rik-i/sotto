@@ -129,12 +129,12 @@ unsafe fn copy_hglobal(handle: HANDLE) -> Option<Vec<u8>> {
     if size == 0 {
         return None;
     }
-    let ptr = GlobalLock(hglobal);
+    let ptr = unsafe { GlobalLock(hglobal) };
     if ptr.is_null() {
         return None;
     }
-    let bytes = std::slice::from_raw_parts(ptr as *const u8, size).to_vec();
-    let _ = GlobalUnlock(hglobal);
+    let bytes = unsafe { std::slice::from_raw_parts(ptr as *const u8, size) }.to_vec();
+    unsafe { let _ = GlobalUnlock(hglobal) };
     Some(bytes)
 }
 
@@ -142,14 +142,14 @@ unsafe fn set_hglobal(format: u32, bytes: &[u8]) -> bool {
     let Ok(hglobal) = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1)) else {
         return false;
     };
-    let ptr = GlobalLock(hglobal);
+    let ptr = unsafe { GlobalLock(hglobal) };
     if ptr.is_null() {
         return false;
     }
     if !bytes.is_empty() {
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len()) };
     }
-    unsafe { let _ = GlobalUnlock(hglobal) };
+    let _ = unsafe { GlobalUnlock(hglobal) };
     if unsafe { SetClipboardData(format, HANDLE(hglobal.0)) }.is_err() {
         let _ = unsafe { windows::Win32::Foundation::GlobalFree(hglobal) };
         return false;
@@ -169,7 +169,7 @@ unsafe fn bitmap_to_dib(handle: HANDLE) -> Option<Vec<u8>> {
         return None;
     }
     let hdc = GetDC(HWND(std::ptr::null_mut()));
-    if hdc.0 == 0 {
+    if hdc.0.is_null() {
         return None;
     }
     let mut info = BITMAPINFO {
@@ -196,7 +196,7 @@ unsafe fn bitmap_to_dib(handle: HANDLE) -> Option<Vec<u8>> {
         &mut info,
         DIB_RGB_COLORS,
     );
-    let _ = ReleaseDC(HWND(0), hdc);
+    let _ = ReleaseDC(HWND(std::ptr::null_mut()), hdc);
     if lines == 0 {
         return None;
     }
@@ -262,7 +262,7 @@ unsafe fn restore_metafile(bytes: &[u8]) -> bool {
     let mm = i32::from_le_bytes(bytes[0..4].try_into().ok()?);
     let x_ext = i32::from_le_bytes(bytes[4..8].try_into().ok()?);
     let y_ext = i32::from_le_bytes(bytes[8..12].try_into().ok()?);
-    let hmf = SetMetaFileBitsEx(&bytes[12..]);
+    let hmf = unsafe { SetMetaFileBitsEx(&bytes[12..]) };
     if hmf.0 == 0 {
         return false;
     }
@@ -275,14 +275,14 @@ unsafe fn restore_metafile(bytes: &[u8]) -> bool {
     let Ok(hglobal) = GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of::<METAFILEPICT>()) else {
         return false;
     };
-    let ptr = GlobalLock(hglobal);
+    let ptr = unsafe { GlobalLock(hglobal) };
     if ptr.is_null() {
         return false;
     }
-    std::ptr::write_unaligned(ptr as *mut METAFILEPICT, pict);
-    let _ = GlobalUnlock(hglobal);
-    if SetClipboardData(CF_METAFILEPICT.0 as u32, HANDLE(hglobal.0)).is_err() {
-        let _ = windows::Win32::Foundation::GlobalFree(hglobal);
+    unsafe { std::ptr::write_unaligned(ptr as *mut METAFILEPICT, pict) };
+    let _ = unsafe { GlobalUnlock(hglobal) };
+    if unsafe { SetClipboardData(CF_METAFILEPICT.0 as u32, HANDLE(hglobal.0)) }.is_err() {
+        let _ = unsafe { windows::Win32::Foundation::GlobalFree(hglobal) };
         return false;
     }
     true
