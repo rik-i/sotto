@@ -539,6 +539,8 @@ fn process_hotkey_action(
     match action {
         HotkeyAction::Ignore => {}
         HotkeyAction::StartRecording(mode) => {
+            #[cfg(target_os = "windows")]
+            crate::windows::remember_paste_target();
             let start_at = std::time::Instant::now();
             hub.set_activity(DictationActivity::Active);
             let language = test.language.take().unwrap_or_else(|| {

@@ -39,4 +39,5 @@ pub(crate) fn enter_error(app: &AppHandle, message: String, force_show_status: b
         notify::notify_error_if_status_hidden(app, ui, &message);
     }
     refresh_all_windows(app);
+    crate::tray_menu::sync_tray_from_app(app);
 }

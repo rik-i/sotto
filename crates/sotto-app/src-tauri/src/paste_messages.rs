@@ -52,12 +52,14 @@ pub fn report_paste_result(app: &AppHandle, result: &PasteResult) {
         | PasteResult::LeftOnClipboard
         | PasteResult::Blocked(_) => {
             if let Some(message) = paste_error_message(result, ui) {
-                crate::shell_report::enter_error(app, message, true);
+                crate::shell_report::enter_error(app, message, false);
             }
             let state = app.state::<std::sync::Mutex<ShellState>>();
             let mut shell = state.lock().expect("shell");
             shell.recording_mode = None;
             shell.partial.clear();
+            drop(shell);
+            crate::tray_menu::sync_tray_from_app(app);
         }
     }
 }

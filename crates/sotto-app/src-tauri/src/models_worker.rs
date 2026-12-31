@@ -6,7 +6,7 @@ use sotto_core::paths;
 use sotto_core::recognition::Recognizer;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::{launch, show_status, shell_report, ShellState, StatusState, STATUS_WINDOW};
+use crate::{launch, shell_report, ShellState, StatusState, STATUS_WINDOW};
 
 static DICTATION_STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -72,7 +72,6 @@ fn run_sync(app: &AppHandle) -> Result<Recognizer, ModelSyncError> {
         let runner = app.clone();
         let ui_app = app.clone();
         let _ = runner.run_on_main_thread(move || {
-            show_status(&ui_app);
             set_shell(&ui_app, |shell| {
                 shell.status = StatusState::Downloading;
                 shell.error = None;
@@ -129,9 +128,6 @@ fn finish_sync(app: &AppHandle, result: Result<Recognizer, ModelSyncError>) {
 }
 
 fn apply_progress(app: &AppHandle, progress: &ModelSyncProgress) {
-    if matches!(progress.phase, ModelSyncPhase::Downloading) {
-        show_status(app);
-    }
     set_shell(app, |shell| {
         shell.error = None;
         shell.show_retry = false;

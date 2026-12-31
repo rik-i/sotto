@@ -449,6 +449,7 @@ fn activate_app_for_menu() {
 
 #[cfg(target_os = "macos")]
 pub fn schedule_show_menu(app: &AppHandle) {
+    use std::time::Duration;
     let handle = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(15));

@@ -528,17 +528,17 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
             let _ = hotkey_main::init();
             autostart::sync_autostart_from_settings(app.handle());
 
-            let show_on_start = !options.autostart && (first_launch || !tray_available);
             if first_launch {
                 notify::request_permission(app.handle());
                 #[cfg(target_os = "macos")]
                 {
                     let _ = crate::macos::accessibility::is_trusted(true);
+                    let show_on_start = !options.autostart && !tray_available;
+                    if show_on_start {
+                        show_status(app.handle());
+                    }
                 }
                 mark_first_launch_done();
-            }
-            if show_on_start {
-                show_status(app.handle());
             }
 
             let click_app = app.handle().clone();
