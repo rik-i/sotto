@@ -117,7 +117,7 @@ fn finish_sync(app: &AppHandle, result: Result<Recognizer, ModelSyncError>) {
                 .lock()
                 .expect("shell")
                 .ui_language;
-            shell_report::enter_error(app, model_error_message(&err, ui), true);
+            shell_report::enter_error(app, model_error_message(&err, ui), false);
             set_shell(app, |shell| {
                 shell.show_retry = true;
                 shell.partial.clear();

@@ -248,6 +248,12 @@ fn show_status_without_focus(window: &WebviewWindow) {
     let _ = window.emit("status-refresh", ());
 }
 
+pub(crate) fn settings_window_focused(app: &AppHandle) -> bool {
+    app.get_webview_window(SETTINGS_WINDOW)
+        .and_then(|w| w.is_focused().ok())
+        .unwrap_or(false)
+}
+
 pub(crate) fn show_status(app: &AppHandle) {
     let Some(window) = app.get_webview_window(STATUS_WINDOW) else {
         return;

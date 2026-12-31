@@ -800,14 +800,11 @@ fn finish_paste(
     if !committed.trim().is_empty() {
         *app.state::<LastTranscript>().0.lock().expect("last") = Some(committed.clone());
     }
-    let settings_focused = app
-        .webview_windows()
-        .values()
-        .any(|w| w.label() != STATUS_WINDOW && w.is_focused().unwrap_or(false));
+    let settings_focused = crate::settings_window_focused(app);
     let paste_at = std::time::Instant::now();
     let result = paste_transcript(&committed, settings_focused);
     log::info!(
-        "paste: result={result:?} text={} chars took={:?}",
+        "paste: result={result:?} settings_focused={settings_focused} text={} chars took={:?}",
         committed.chars().count(),
         paste_at.elapsed()
     );
@@ -895,7 +892,14 @@ fn set_phase(app: &AppHandle, status: StatusState) {
 }
 
 fn show_error_forced(app: &AppHandle, message: String) {
-    crate::shell_report::enter_error(app, message, true);
+    #[cfg(target_os = "windows")]
+    {
+        crate::shell_report::enter_error(app, message, false);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        crate::shell_report::enter_error(app, message, true);
+    }
     sync_tray_from_app(app);
 }
 
