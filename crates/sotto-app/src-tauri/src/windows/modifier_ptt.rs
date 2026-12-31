@@ -31,7 +31,10 @@ impl ModifierPttMonitor {
                 }
             })
             .ok()?;
-        Some(ModifierPttMonitor { stop: stop_tx, thread })
+        Some(ModifierPttMonitor {
+            stop: stop_tx,
+            thread: Some(thread),
+        })
     }
 }
 
