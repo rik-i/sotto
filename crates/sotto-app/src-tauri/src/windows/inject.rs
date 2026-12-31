@@ -57,30 +57,3 @@ pub fn send_ctrl_v() -> bool {
         SendInput(&batch, std::mem::size_of::<INPUT>() as i32) == batch.len() as u32
     }
 }
-
-pub fn send_shift_insert() -> bool {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_INSERT, VK_SHIFT};
-    unsafe {
-        let shift_down = key_input(VK_SHIFT.0, false);
-        let ins_down = key_input(VK_INSERT.0, false);
-        let ins_up = key_input(VK_INSERT.0, true);
-        let shift_up = key_input(VK_SHIFT.0, true);
-        let batch = [shift_down, ins_down, ins_up, shift_up];
-        SendInput(&batch, std::mem::size_of::<INPUT>() as i32) == batch.len() as u32
-    }
-}
-
-fn key_input(vk: u16, up: bool) -> INPUT {
-    INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: VIRTUAL_KEY(vk),
-                wScan: 0,
-                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
-                time: 0,
-                dwExtraInfo: 0,
-            },
-        },
-    }
-}

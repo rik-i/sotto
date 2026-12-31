@@ -13,6 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 pub struct EscapeCapture {
     stop: mpsc::Sender<()>,
+    #[allow(dead_code)]
     hook: Arc<AtomicPtr<std::ffi::c_void>>,
     thread: Option<JoinHandle<()>>,
 }
