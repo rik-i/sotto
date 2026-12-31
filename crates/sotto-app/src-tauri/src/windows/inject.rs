@@ -3,14 +3,13 @@ use std::thread;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
     VIRTUAL_KEY, VK_CONTROL, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AttachThreadInput, GetForegroundWindow, GetWindowThreadProcessId, IsWindow, SendMessageW,
-    WM_PASTE,
+    GetForegroundWindow, GetWindowThreadProcessId, IsWindow, SendMessageW, WM_PASTE,
 };
 
 static PASTE_TARGET_HWND: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
@@ -36,33 +35,40 @@ pub fn send_ctrl_v() -> bool {
     }
 }
 
-unsafe fn paste_target_window() -> HWND {
-    let stored = PASTE_TARGET_HWND.load(Ordering::SeqCst);
-    let hwnd = HWND(stored);
-    if !stored.is_null() && IsWindow(hwnd).as_bool() {
-        return hwnd;
+fn paste_target_window() -> HWND {
+    unsafe {
+        let stored = PASTE_TARGET_HWND.load(Ordering::SeqCst);
+        let hwnd = HWND(stored);
+        if !stored.is_null() && IsWindow(hwnd).as_bool() {
+            return hwnd;
+        }
+        GetForegroundWindow()
     }
-    GetForegroundWindow()
 }
 
-unsafe fn send_ctrl_v_input(target: HWND) -> bool {
-    let fg_thread = GetWindowThreadProcessId(target, None);
-    let our_thread = GetCurrentThreadId();
-    let attached = fg_thread != our_thread && AttachThreadInput(our_thread, fg_thread, true).is_ok();
-    let batch = ctrl_v_inputs();
-    let sent = SendInput(&batch, std::mem::size_of::<INPUT>() as i32) == batch.len() as u32;
-    if attached {
-        let _ = AttachThreadInput(our_thread, fg_thread, false);
+fn send_ctrl_v_input(target: HWND) -> bool {
+    unsafe {
+        let fg_thread = GetWindowThreadProcessId(target, None);
+        let our_thread = GetCurrentThreadId();
+        let attached =
+            fg_thread != our_thread && AttachThreadInput(our_thread, fg_thread, true).as_bool();
+        let batch = ctrl_v_inputs();
+        let sent = SendInput(&batch, std::mem::size_of::<INPUT>() as i32) == batch.len() as u32;
+        if attached {
+            let _ = AttachThreadInput(our_thread, fg_thread, false);
+        }
+        sent
     }
-    sent
 }
 
-unsafe fn send_wm_paste(target: HWND) -> bool {
-    if target.0.is_null() {
-        return false;
+fn send_wm_paste(target: HWND) -> bool {
+    unsafe {
+        if target.0.is_null() {
+            return false;
+        }
+        SendMessageW(target, WM_PASTE, WPARAM(0), LPARAM(0));
+        true
     }
-    SendMessageW(target, WM_PASTE, WPARAM(0), LPARAM(0));
-    true
 }
 
 fn ctrl_v_inputs() -> [INPUT; 4] {
