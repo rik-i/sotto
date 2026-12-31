@@ -1,5 +1,8 @@
+use std::sync::Mutex;
+use std::time::Duration;
+
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, Submenu};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Wry};
 
 use sotto_core::language::{Language, LanguageMode};
 use sotto_core::settings::SettingsStore;
@@ -8,16 +11,29 @@ use sotto_core::strings::text;
 use crate::tray_state::LastTranscript;
 use crate::{language_label, show_status, ShellState, StatusState};
 
-pub fn sync_tray_from_app(app: &AppHandle) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TraySnapshot {
+    status: StatusState,
+    ui: sotto_core::settings::UiLanguage,
+    language: LanguageMode,
+    recording: bool,
+    has_last: bool,
+}
+
+static LAST_TRAY: Mutex<Option<TraySnapshot>> = Mutex::new(None);
+
+pub fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let shell = app.state::<std::sync::Mutex<ShellState>>();
     let shell = shell.lock().expect("shell");
     let last = app.state::<LastTranscript>();
-    if let Err(err) = sync_tray(app, &shell, last.inner()) {
-        log::warn!("tray sync: {err}");
-    }
+    build_menu_for(app, &shell, last.inner())
 }
 
-pub fn sync_tray(app: &AppHandle, shell: &ShellState, last: &LastTranscript) -> tauri::Result<()> {
+fn build_menu_for(
+    app: &AppHandle,
+    shell: &ShellState,
+    last: &LastTranscript,
+) -> tauri::Result<Menu<Wry>> {
     let ui = shell.ui_language;
     let settings = SettingsStore::for_app()
         .map(|s| s.load())
@@ -78,15 +94,58 @@ pub fn sync_tray(app: &AppHandle, shell: &ShellState, last: &LastTranscript) -> 
     )?;
     let quit = MenuItem::with_id(app, "quit", text(ui, "tray.quit"), true, None::<&str>)?;
 
-    let menu = if recording {
+    if recording {
         let cancel = MenuItem::with_id(app, "cancel_recording", text(ui, "tray.cancel"), true, None::<&str>)?;
-        Menu::with_items(app, &[&show, &settings_item, &language, &toggle, &cancel, &paste_last, &quit])?
+        Menu::with_items(app, &[&show, &settings_item, &language, &toggle, &cancel, &paste_last, &quit])
     } else {
-        Menu::with_items(app, &[&show, &settings_item, &language, &toggle, &paste_last, &quit])?
+        Menu::with_items(app, &[&show, &settings_item, &language, &toggle, &paste_last, &quit])
+    }
+}
+
+pub fn sync_tray_from_app(app: &AppHandle) {
+    let handle = app.clone();
+    if let Err(err) = app.run_on_main_thread(move || {
+        sync_tray_now(&handle);
+    }) {
+        log::warn!("tray sync dispatch: {err}");
+    }
+}
+
+fn sync_tray_now(app: &AppHandle) {
+    let shell = app.state::<std::sync::Mutex<ShellState>>();
+    let shell = shell.lock().expect("shell");
+    let last = app.state::<LastTranscript>();
+    if let Err(err) = sync_tray(app, &shell, last.inner()) {
+        log::warn!("tray sync: {err}");
+    }
+}
+
+pub fn sync_tray(app: &AppHandle, shell: &ShellState, last: &LastTranscript) -> tauri::Result<()> {
+    let ui = shell.ui_language;
+    let settings = SettingsStore::for_app()
+        .map(|s| s.load())
+        .unwrap_or_default();
+    let recording = shell.status == StatusState::Recording;
+    let has_last = last.0.lock().expect("last").is_some();
+    let snap = TraySnapshot {
+        status: shell.status,
+        ui,
+        language: settings.language,
+        recording,
+        has_last,
+    };
+    let menu_changed = {
+        let mut last_snap = LAST_TRAY.lock().expect("tray snap");
+        let changed = last_snap.as_ref() != Some(&snap);
+        *last_snap = Some(snap);
+        changed
     };
 
     if let Some(tray) = app.tray_by_id("main") {
-        tray.set_menu(Some(menu))?;
+        if menu_changed {
+            let menu = build_menu_for(app, shell, last)?;
+            tray.set_menu(Some(menu))?;
+        }
         let tooltip = match shell.status {
             StatusState::Recording => format!("{} — {}", text(ui, "app.name"), text(ui, "status.state.recording")),
             StatusState::Error => format!("{} — {}", text(ui, "app.name"), text(ui, "status.state.error")),
@@ -113,12 +172,14 @@ pub fn handle_tray_event(app: &AppHandle, id: &str) {
     match id {
         "show_status" => show_status(app),
         "settings" => crate::settings_window::open_settings(app),
-        "toggle" => app
-            .state::<crate::hotkey_hub::HotkeyHub>()
-            .send(crate::hotkey_hub::HotkeyHubMsg::TrayToggle),
-        "cancel_recording" => app
-            .state::<crate::hotkey_hub::HotkeyHub>()
-            .send(crate::hotkey_hub::HotkeyHubMsg::TrayCancel),
+        "toggle" => {
+            app.state::<crate::hotkey_hub::HotkeyHub>()
+                .send(crate::hotkey_hub::HotkeyHubMsg::TrayToggle);
+        }
+        "cancel_recording" => {
+            app.state::<crate::hotkey_hub::HotkeyHub>()
+                .send(crate::hotkey_hub::HotkeyHubMsg::TrayCancel);
+        }
         "paste_last" => {
             if let Err(err) = crate::paste_last::paste_last_transcript(app) {
                 log::debug!("paste last: {err}");
@@ -148,11 +209,37 @@ fn set_language_from_tray(app: &AppHandle, id: &str) -> Result<(), String> {
     settings.language = mode;
     let store = SettingsStore::for_app().ok_or_else(|| "no settings path".to_owned())?;
     store.save(&settings).map_err(|e| e.to_string())?;
-  {
+    {
         let shell = app.state::<std::sync::Mutex<ShellState>>();
         shell.lock().expect("shell").recognition_language = mode;
     }
     sync_tray_from_app(app);
     crate::refresh_all_windows(app);
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn schedule_show_menu(app: &AppHandle) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(15));
+        let popup = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            if let Some(tray) = popup.tray_by_id("main")
+                && let Err(err) = tray.show_menu()
+            {
+                log::warn!("tray menu: {err}");
+            }
+        });
+    });
+}
+
+#[cfg(target_os = "macos")]
+pub fn warmup_status_item_menu() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    NSApplication::sharedApplication(mtm).activate();
 }

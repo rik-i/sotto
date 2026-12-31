@@ -7,33 +7,35 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <main class="panel">
-      <header>
+    <main class="panel status">
+      <header class="app-header">
         <h1 id="title"></h1>
         <p id="state" class="state state-idle"></p>
       </header>
-      <section class="row">
-        <span id="language-label" class="label"></span>
-        <span id="language-value"></span>
-      </section>
-      <section class="partial">
-        <span id="partial-label" class="label"></span>
-        <p id="partial-text" class="partial-text"></p>
-      </section>
-      <p id="notice-text" class="notice" hidden></p>
-      <section id="accessibility-row" class="row" hidden>
-        <span id="accessibility-label" class="label"></span>
-        <span id="accessibility-value"></span>
-        <button type="button" id="btn-accessibility" class="secondary"></button>
-      </section>
-      <section id="microphone-row" class="row" hidden>
-        <span id="microphone-label" class="label"></span>
-        <span id="microphone-value"></span>
-        <button type="button" id="btn-microphone" class="secondary"></button>
-      </section>
-      <p id="error-text" class="error" hidden></p>
+      <div class="content">
+        <section class="row">
+          <span id="language-label" class="label"></span>
+          <span id="language-value" class="value"></span>
+        </section>
+        <section class="partial">
+          <span id="partial-label" class="label"></span>
+          <p id="partial-text" class="partial-text"></p>
+        </section>
+        <p id="notice-text" class="notice callout" hidden></p>
+        <section id="accessibility-row" class="row" hidden>
+          <span id="accessibility-label" class="label"></span>
+          <span id="accessibility-value" class="value"></span>
+          <button type="button" id="btn-accessibility" class="secondary small"></button>
+        </section>
+        <section id="microphone-row" class="row" hidden>
+          <span id="microphone-label" class="label"></span>
+          <span id="microphone-value" class="value"></span>
+          <button type="button" id="btn-microphone" class="secondary small"></button>
+        </section>
+        <p id="error-text" class="error" hidden></p>
+      </div>
       <footer class="actions">
-        <button type="button" id="btn-retry" hidden></button>
+        <button type="button" id="btn-retry" class="secondary" hidden></button>
         <button type="button" id="btn-settings"></button>
         <button type="button" id="btn-quit" class="secondary"></button>
       </footer>

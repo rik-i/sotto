@@ -7,6 +7,7 @@ use sotto_core::strings;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::hotkey_hub::{probe_combo_registration, DictationActivity, HotkeyHub, HotkeyHubMsg};
+use crate::hotkey_main::defer_on_main_loop;
 use crate::{refresh_all_windows, ShellState, SETTINGS_WINDOW};
 
 #[derive(Clone, Copy, Debug, Serialize, serde::Deserialize)]
@@ -57,14 +58,20 @@ pub(crate) fn begin_shortcut_capture(
 ) {
     let role = ShortcutRole::from(role);
     *capture.0.lock().expect("capture") = Some(role);
-    app.state::<HotkeyHub>().pause_for_capture();
+    let hub_app = app.clone();
+    defer_on_main_loop(&app, move || {
+        hub_app.state::<HotkeyHub>().pause_for_capture();
+    });
     let _ = app.emit_to(SETTINGS_WINDOW, "shortcut-capture", ());
 }
 
 #[tauri::command]
 pub(crate) fn cancel_shortcut_capture(app: AppHandle, capture: State<'_, ShortcutCapture>) {
     *capture.0.lock().expect("capture") = None;
-    app.state::<HotkeyHub>().resume_after_capture();
+    let app2 = app.clone();
+    defer_on_main_loop(&app, move || {
+        app2.state::<HotkeyHub>().resume_after_capture();
+    });
     let _ = app.emit_to(SETTINGS_WINDOW, "shortcut-capture", ());
 }
 
@@ -138,17 +145,22 @@ pub(crate) fn finish_shortcut_capture(
     let store = SettingsStore::for_app().ok_or_else(|| "settings path unavailable".to_owned())?;
     store.save(&settings).map_err(|e| e.to_string())?;
 
-    hub.resume_after_capture();
-    if hub.activity() == DictationActivity::Idle {
-        hub.send(HotkeyHubMsg::ApplyShortcuts {
-            push_to_talk: settings.push_to_talk_shortcut.clone(),
-            toggle: settings.toggle_shortcut.clone(),
-        });
-    } else {
-        hub.queue_shortcuts(settings.push_to_talk_shortcut, settings.toggle_shortcut);
-    }
-
-    refresh_all_windows(&app);
+    let ptt = settings.push_to_talk_shortcut.clone();
+    let toggle = settings.toggle_shortcut.clone();
+    let app2 = app.clone();
+    defer_on_main_loop(&app, move || {
+        let hub = app2.state::<HotkeyHub>();
+        hub.resume_after_capture();
+        if hub.activity() == DictationActivity::Idle {
+            hub.send(HotkeyHubMsg::ApplyShortcuts {
+                push_to_talk: ptt,
+                toggle,
+            });
+        } else {
+            hub.queue_shortcuts(ptt, toggle);
+        }
+        refresh_all_windows(&app2);
+    });
     Ok(())
 }
 
@@ -159,10 +171,13 @@ fn text_owned(ui: sotto_core::settings::UiLanguage, key: &str) -> String {
 fn capture_fail(
     app: &AppHandle,
     _shell: &State<'_, Mutex<ShellState>>,
-    hub: &HotkeyHub,
+    _hub: &HotkeyHub,
     message: impl AsRef<str>,
 ) -> String {
-    hub.resume_after_capture();
+    let app2 = app.clone();
+    defer_on_main_loop(app, move || {
+        app2.state::<HotkeyHub>().resume_after_capture();
+    });
     let message = message.as_ref().to_owned();
     crate::shell_report::enter_error(app, message.clone(), true);
     message

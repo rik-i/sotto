@@ -8,7 +8,7 @@ Tray app for local dictation on the TinyASR `en-ru-uk` pack. Models download on 
 
 1. Launch — tray icon; status window on first launch or on error.
 2. **Push-to-talk** default **Ctrl+Shift+Space**: hold to record, release to stop and paste.
-3. **Toggle** default **Option+Space** on macOS, **Ctrl+Alt+Space** on Windows/Linux: press to start, press again to stop and paste.
+3. **Toggle** default **Ctrl+Option+Space** on macOS, **Ctrl+Alt+Space** on Windows/Linux: press to start, press again to stop and paste.
 4. **Esc** during recording cancels without paste (global where the OS allows; on Wayland use tray cancel, focused settings, or `sotto --cancel`).
 5. Recognition language and shortcuts live in settings; UI language is English or Russian.
 

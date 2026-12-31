@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use cpal::traits::StreamTrait;
 use global_hotkey::GlobalHotKeyEvent;
 use sotto_core::hotkey::{HotkeyAction, HotkeyEvent, HotkeyState, RecordingMode};
 use sotto_core::language::{Language, LanguageMode};
@@ -35,6 +36,45 @@ enum RtCommand {
     Cancel,
 }
 
+struct OverlayState {
+    runtime: OverlayRuntime,
+    partial: String,
+    language: LanguageMode,
+    resolved: Option<Language>,
+}
+
+impl OverlayState {
+    fn new() -> OverlayState {
+        OverlayState {
+            runtime: OverlayRuntime::new(),
+            partial: String::new(),
+            language: LanguageMode::DEFAULT,
+            resolved: None,
+        }
+    }
+}
+
+/// State of a dictation started from the settings window's test button.
+#[derive(Default)]
+struct TestState {
+    language: Option<LanguageMode>,
+    result: Option<Sender<Result<String, String>>>,
+    stop_rx: Option<Receiver<()>>,
+}
+
+impl TestState {
+    fn is_active(&self) -> bool {
+        self.result.is_some()
+    }
+
+    fn reply(&mut self, value: Result<String, String>) {
+        self.stop_rx = None;
+        if let Some(tx) = self.result.take() {
+            let _ = tx.send(value);
+        }
+    }
+}
+
 pub fn start(app: &AppHandle) {
     let Some(recognizer) = app
         .state::<RecognizerSlot>()
@@ -47,7 +87,7 @@ pub fn start(app: &AppHandle) {
     };
 
     let settings = SettingsStore::for_app()
-        .map(|s| s.load())
+        .map(|s| s.load_migrated())
         .unwrap_or_default();
 
     let (rt_tx, rt_rx) = mpsc::channel::<RtCommand>();
@@ -98,22 +138,63 @@ fn recognition_thread(
         .checked_sub(Duration::from_millis(PARTIAL_MIN_INTERVAL_MS))
         .unwrap_or_else(std::time::Instant::now);
     let mut last_language: Option<Option<Language>> = None;
+    let mut chunks: u64 = 0;
+    let mut samples: u64 = 0;
+    let mut peak: f32 = 0.0;
+    let mut logged_partial = false;
+    let mut started_at = std::time::Instant::now();
     for cmd in rx {
         match cmd {
             RtCommand::Start(mode) => {
-                session = recognizer.start(mode).ok();
+                chunks = 0;
+                samples = 0;
+                peak = 0.0;
+                logged_partial = false;
+                started_at = std::time::Instant::now();
+                let setup_at = std::time::Instant::now();
+                match recognizer.start(mode) {
+                    Ok(active) => {
+                        log::info!(
+                            "recognizer session started: mode={mode:?} setup={:?}",
+                            setup_at.elapsed()
+                        );
+                        session = Some(active);
+                    }
+                    Err(err) => {
+                        log::error!(
+                            "recognizer session failed: mode={mode:?} setup={:?}: {err}",
+                            setup_at.elapsed()
+                        );
+                        session = None;
+                    }
+                }
                 last_partial_at = std::time::Instant::now()
                     .checked_sub(Duration::from_millis(PARTIAL_MIN_INTERVAL_MS))
                     .unwrap_or_else(std::time::Instant::now);
                 last_language = None;
             }
             RtCommand::Audio(chunk) => {
+                if chunks == 0 {
+                    log::info!("first audio chunk: {} samples", chunk.len());
+                }
+                chunks += 1;
+                samples += chunk.len() as u64;
+                for sample in &chunk {
+                    peak = peak.max(sample.abs());
+                }
                 let Some(active) = session.as_mut() else { continue };
                 if let Ok(update) = active.push(&chunk) {
                     let partial = update
                         .partial
                         .or_else(|| active.partial().map(str::to_owned))
                         .unwrap_or_default();
+                    if !partial.is_empty() && !logged_partial {
+                        logged_partial = true;
+                        log::info!(
+                            "first partial after {:?}: {partial}",
+                            started_at.elapsed()
+                        );
+                    }
                     let language_changed = last_language != Some(update.language);
                     let due = last_partial_at.elapsed()
                         >= Duration::from_millis(PARTIAL_MIN_INTERVAL_MS);
@@ -125,11 +206,22 @@ fn recognition_thread(
                 }
             }
             RtCommand::Stop(reply) => {
+                let finish_at = std::time::Instant::now();
+                log::info!(
+                    "recognition stop: chunks={chunks} samples={samples} audio={:.3}s peak={peak:.4} session={}",
+                    samples as f64 / 16000.0,
+                    session.is_some()
+                );
                 let text = session
                     .take()
                     .and_then(|mut active| active.finish().ok())
                     .map(|t| t.text)
                     .unwrap_or_default();
+                log::info!(
+                    "recognition finish={:?} text={} chars",
+                    finish_at.elapsed(),
+                    text.chars().count()
+                );
                 let _ = reply.send(text);
             }
             RtCommand::Cancel => {
@@ -163,6 +255,10 @@ fn orchestrator(
     bindings.wire_modifier_channel(mod_tx);
     if let Err(err) = bindings.apply(&app, &ptt, &toggle) {
         show_shortcut_error(&app, &err);
+    } else {
+        log::info!("hotkeys active: push_to_talk={ptt}, toggle={toggle}");
+        #[cfg(target_os = "macos")]
+        set_macos_hotkey_notices(&app, &toggle);
     }
 
     let mut fsm = HotkeyState::idle();
@@ -172,10 +268,8 @@ fn orchestrator(
     let mut active_toggle = toggle;
     let mut paused = false;
     let (overlay_audio_tx, overlay_audio_rx) = mpsc::channel::<Vec<f32>>();
-    let mut overlay_runtime = OverlayRuntime::new();
-    let mut overlay_partial = String::new();
-    let mut overlay_language = LanguageMode::DEFAULT;
-    let mut overlay_resolved: Option<Language> = None;
+    let mut overlay = OverlayState::new();
+    let mut test = TestState::default();
 
     loop {
         if app
@@ -190,7 +284,8 @@ fn orchestrator(
                 &mut mic,
                 &mut escape_capture,
                 &rt_tx,
-                &mut overlay_runtime,
+                &mut overlay,
+                &mut test,
             );
             bindings.unregister_all(&app);
             break;
@@ -208,6 +303,7 @@ fn orchestrator(
                     paused = false;
                 }
                 HotkeyHubMsg::TrayToggle => {
+                    log::info!("tray toggle requested");
                     let action = fsm.handle(HotkeyEvent::TogglePress);
                     process_hotkey_action(
                         &app,
@@ -217,10 +313,8 @@ fn orchestrator(
                         &mut escape_capture,
                         &rt_tx,
                         &cancel_tx,
-                        &mut overlay_runtime,
-                        &overlay_partial,
-                        &mut overlay_language,
-                        &mut overlay_resolved,
+                        &mut overlay,
+                        &mut test,
                         overlay_audio_tx.clone(),
                         mic_err_tx.clone(),
                         action,
@@ -229,6 +323,31 @@ fn orchestrator(
                 HotkeyHubMsg::TrayCancel => {
                     if mic.is_some() {
                         let _ = cancel_tx.send(());
+                    }
+                }
+                HotkeyHubMsg::StartSettingsTest(request) => {
+                    test.stop_rx = Some(request.stop_rx);
+                    test.result = Some(request.result_tx);
+                    test.language = Some(request.language);
+                    let action = fsm.handle(HotkeyEvent::TogglePress);
+                    if matches!(action, HotkeyAction::StartRecording(_)) {
+                        process_hotkey_action(
+                            &app,
+                            &hub,
+                            &mut fsm,
+                            &mut mic,
+                            &mut escape_capture,
+                            &rt_tx,
+                            &cancel_tx,
+                            &mut overlay,
+                            &mut test,
+                            overlay_audio_tx.clone(),
+                            mic_err_tx.clone(),
+                            action,
+                        );
+                    } else {
+                        let ui = ui_lang(&app);
+                        test.reply(Err(text(ui, "settings.test_dictation.busy").to_owned()));
                     }
                 }
                 HotkeyHubMsg::ApplyShortcuts {
@@ -252,12 +371,33 @@ fn orchestrator(
                         &mut mic,
                         &mut escape_capture,
                         &rt_tx,
-                        &mut overlay_runtime,
+                        &mut overlay,
+                        &mut test,
                     );
                     bindings.unregister_all(&app);
                     return;
                 }
             }
+        }
+
+        // The settings window asked to stop its test dictation: commit like a toggle press.
+        if test.stop_rx.as_ref().is_some_and(|rx| rx.try_recv().is_ok()) {
+            test.stop_rx = None;
+            let action = fsm.handle(HotkeyEvent::TogglePress);
+            process_hotkey_action(
+                &app,
+                &hub,
+                &mut fsm,
+                &mut mic,
+                &mut escape_capture,
+                &rt_tx,
+                &cancel_tx,
+                &mut overlay,
+                &mut test,
+                overlay_audio_tx.clone(),
+                mic_err_tx.clone(),
+                action,
+            );
         }
 
         if mic.is_some() && mic_err_rx.try_recv().is_ok() {
@@ -268,13 +408,10 @@ fn orchestrator(
                 &mut mic,
                 &mut escape_capture,
                 &rt_tx,
-                &mut overlay_runtime,
+                &mut overlay,
+                &mut test,
             );
-            let ui = app
-                .state::<Mutex<ShellState>>()
-                .lock()
-                .expect("shell")
-                .ui_language;
+            let ui = ui_lang(&app);
             show_error_forced(&app, text(ui, "status.error.mic_disconnected").to_owned());
         }
 
@@ -288,17 +425,15 @@ fn orchestrator(
                 &mut escape_capture,
                 &rt_tx,
                 &cancel_tx,
-                &mut overlay_runtime,
-                &overlay_partial,
-                &mut overlay_language,
-                &mut overlay_resolved,
+                &mut overlay,
+                &mut test,
                 overlay_audio_tx.clone(),
                 mic_err_tx.clone(),
                 action,
             );
         }
         while let Ok(chunk) = overlay_audio_rx.try_recv() {
-            let _ = overlay_runtime.push_audio(&chunk);
+            let _ = overlay.runtime.push_audio(&chunk);
         }
         while let Ok(()) = cancel_rx.try_recv() {
             if mic.is_none() {
@@ -307,12 +442,13 @@ fn orchestrator(
             if let Some(esc) = escape_capture.take() {
                 drop(esc);
             }
-            mic.take();
+            stop_mic(&mut mic);
             let _ = fsm.handle(HotkeyEvent::Escape);
             let _ = rt_tx.send(RtCommand::Cancel);
             hub.set_activity(DictationActivity::Idle);
-            hide_immediate(&app, &mut overlay_runtime);
-            overlay_partial.clear();
+            hide_immediate(&app, &mut overlay.runtime);
+            overlay.partial.clear();
+            test.reply(Ok(String::new()));
             set_phase(&app, StatusState::Idle);
             update_shell(&app, |shell| {
                 shell.partial.clear();
@@ -323,18 +459,25 @@ fn orchestrator(
 
         while let Ok((partial, language)) = partial_rx.try_recv() {
             if !partial.is_empty() {
-                overlay_partial = partial.clone();
+                overlay.partial = partial.clone();
             }
-            overlay_resolved = language;
+            overlay.resolved = language;
             update_shell(&app, |shell| {
                 if shell.status == StatusState::Recording && !partial.is_empty() {
                     shell.partial = partial;
                 }
             });
             emit_refresh(&app);
-            let _ = overlay_runtime.tick_emit(&app, &overlay_partial, overlay_language, overlay_resolved);
+            if test.is_active() {
+                let _ = app.emit_to(
+                    crate::SETTINGS_WINDOW,
+                    "settings-test-partial",
+                    overlay.partial.clone(),
+                );
+            }
+            let _ = overlay.runtime.tick_emit(&app, &overlay.partial, overlay.language, overlay.resolved);
         }
-        let _ = overlay_runtime.tick_emit(&app, &overlay_partial, overlay_language, overlay_resolved);
+        let _ = overlay.runtime.tick_emit(&app, &overlay.partial, overlay.language, overlay.resolved);
 
         let event = match GlobalHotKeyEvent::receiver().recv_timeout(Duration::from_millis(30)) {
             Ok(ev) => ev,
@@ -350,14 +493,31 @@ fn orchestrator(
             &mut escape_capture,
             &rt_tx,
             &cancel_tx,
-            &mut overlay_runtime,
-            &overlay_partial,
-            &mut overlay_language,
-            &mut overlay_resolved,
+            &mut overlay,
+            &mut test,
             overlay_audio_tx.clone(),
             mic_err_tx.clone(),
             action,
         );
+    }
+}
+
+fn ui_lang(app: &AppHandle) -> sotto_core::settings::UiLanguage {
+    app.state::<Mutex<ShellState>>()
+        .lock()
+        .expect("shell")
+        .ui_language
+}
+
+/// Stops the capture stream explicitly.
+///
+/// On macOS cpal's input stream can stay alive after being dropped: for a non-default
+/// device it registers a disconnect listener that holds a clone of the stream, forming a
+/// reference cycle, so the audio unit keeps delivering callbacks forever. `pause()` stops
+/// the audio unit, which ends the callbacks regardless.
+fn stop_mic(mic: &mut Option<cpal::Stream>) {
+    if let Some(stream) = mic.take() {
+        let _ = stream.pause();
     }
 }
 
@@ -370,10 +530,8 @@ fn process_hotkey_action(
     escape_capture: &mut Option<EscapeCapture>,
     rt_tx: &Sender<RtCommand>,
     cancel_tx: &Sender<()>,
-    overlay_runtime: &mut OverlayRuntime,
-    overlay_partial: &str,
-    overlay_language: &mut LanguageMode,
-    overlay_resolved: &mut Option<Language>,
+    overlay: &mut OverlayState,
+    test: &mut TestState,
     overlay_audio_tx: Sender<Vec<f32>>,
     mic_err_tx: Sender<()>,
     action: HotkeyAction,
@@ -381,29 +539,45 @@ fn process_hotkey_action(
     match action {
         HotkeyAction::Ignore => {}
         HotkeyAction::StartRecording(mode) => {
+            let start_at = std::time::Instant::now();
             hub.set_activity(DictationActivity::Active);
-            let language = SettingsStore::for_app()
-                .map(|s| s.load().language)
-                .unwrap_or(LanguageMode::DEFAULT);
-            *overlay_language = language;
-            *overlay_resolved = match language {
+            let language = test.language.take().unwrap_or_else(|| {
+                SettingsStore::for_app()
+                    .map(|s| s.load().language)
+                    .unwrap_or(LanguageMode::DEFAULT)
+            });
+            overlay.language = language;
+            overlay.resolved = match language {
                 LanguageMode::Fixed(lang) => Some(lang),
                 LanguageMode::Auto => None,
             };
             let _ = rt_tx.send(RtCommand::Start(language));
+            #[cfg(target_os = "macos")]
+            log::info!(
+                "microphone authorization: {:?}",
+                crate::macos::microphone::is_granted()
+            );
+            let mic_at = std::time::Instant::now();
             match open_mic(rt_tx.clone(), overlay_audio_tx, mic_err_tx.clone()) {
                 Ok(stream) => {
+                    let mic_open_elapsed = mic_at.elapsed();
                     *mic = Some(stream);
                     *escape_capture = EscapeCapture::install(cancel_tx.clone());
                     let global_esc = global_escape_active(escape_capture);
                     play_record_start_if_enabled();
                     if overlay_supported() {
-                        show_recording(app, overlay_runtime, language);
+                        show_recording(app, &mut overlay.runtime, language);
                     }
                     set_recording(app, mode, global_esc);
+                    log::info!(
+                        "dictation started: mode={mode:?} mic_open={:?} total={:?}",
+                        mic_open_elapsed,
+                        start_at.elapsed()
+                    );
                 }
                 Err(err) => {
                     hub.set_activity(DictationActivity::Idle);
+                    test.reply(Err(err.clone()));
                     show_error_forced(app, err);
                     fsm.note_idle();
                 }
@@ -413,37 +587,77 @@ fn process_hotkey_action(
             if let Some(esc) = escape_capture.take() {
                 drop(esc);
             }
-            mic.take();
+            stop_mic(mic);
             play_record_stop_if_enabled();
             set_processing(
                 app,
-                overlay_runtime,
-                overlay_partial,
-                *overlay_language,
-                *overlay_resolved,
+                &mut overlay.runtime,
+                &overlay.partial,
+                overlay.language,
+                overlay.resolved,
             );
             fsm.note_transcribing();
             set_phase(app, StatusState::Transcribing);
+            let stop_at = std::time::Instant::now();
             let (done_tx, done_rx) = mpsc::channel();
             let _ = rt_tx.send(RtCommand::Stop(done_tx));
             let text = done_rx.recv().unwrap_or_default();
-            fsm.note_pasting();
-            set_phase(app, StatusState::Pasting);
-            finish_paste(app, hub, fsm, text, overlay_runtime);
+            log::info!(
+                "dictation stopped: raw={} chars recognition={:?}",
+                text.chars().count(),
+                stop_at.elapsed()
+            );
+            if let Some(reply) = test.result.take() {
+                test.stop_rx = None;
+                finish_test(app, hub, fsm, text, overlay, reply);
+            } else {
+                fsm.note_pasting();
+                set_phase(app, StatusState::Pasting);
+                finish_paste(app, hub, fsm, text, &mut overlay.runtime);
+            }
         }
         HotkeyAction::CancelRecording => {
             if let Some(esc) = escape_capture.take() {
                 drop(esc);
             }
-            mic.take();
+            stop_mic(mic);
             let _ = rt_tx.send(RtCommand::Cancel);
             hub.set_activity(DictationActivity::Idle);
-            hide_immediate(app, overlay_runtime);
+            hide_immediate(app, &mut overlay.runtime);
+            test.reply(Ok(String::new()));
             fsm.note_idle();
             set_phase(app, StatusState::Idle);
         }
         _ => {}
     }
+}
+
+/// Finishes a settings-window test dictation: hands the text back to the settings window
+/// instead of pasting it into the focused app.
+fn finish_test(
+    app: &AppHandle,
+    hub: &HotkeyHub,
+    fsm: &mut HotkeyState,
+    raw_text: String,
+    overlay: &mut OverlayState,
+    reply: Sender<Result<String, String>>,
+) {
+    let settings = SettingsStore::for_app().map(|s| s.load()).unwrap_or_default();
+    let committed = postprocess(&raw_text, &settings);
+    log::info!(
+        "settings test dictation finished: raw={} chars, text={} chars, transcript={:?}",
+        raw_text.chars().count(),
+        committed.chars().count(),
+        committed
+    );
+    let _ = reply.send(Ok(committed));
+    fsm.note_idle();
+    hub.set_activity(DictationActivity::Idle);
+    hide_after_delay(app.clone(), &mut overlay.runtime);
+    overlay.partial.clear();
+    set_phase(app, StatusState::Idle);
+    update_shell(app, |shell| shell.partial.clear());
+    emit_refresh(app);
 }
 
 fn show_shortcut_error(app: &AppHandle, err: &str) {
@@ -575,6 +789,12 @@ fn finish_paste(
 ) {
     let settings = SettingsStore::for_app().map(|s| s.load()).unwrap_or_default();
     let committed = postprocess(&raw_text, &settings);
+    log::info!(
+        "transcript: raw={} chars, text={} chars, text={:?}",
+        raw_text.chars().count(),
+        committed.chars().count(),
+        committed
+    );
     if !committed.trim().is_empty() {
         *app.state::<LastTranscript>().0.lock().expect("last") = Some(committed.clone());
     }
@@ -582,7 +802,13 @@ fn finish_paste(
         .webview_windows()
         .values()
         .any(|w| w.label() != STATUS_WINDOW && w.is_focused().unwrap_or(false));
+    let paste_at = std::time::Instant::now();
     let result = paste_transcript(&committed, settings_focused);
+    log::info!(
+        "paste: result={result:?} text={} chars took={:?}",
+        committed.chars().count(),
+        paste_at.elapsed()
+    );
     crate::paste_messages::report_paste_result(app, &result);
     fsm.note_idle();
     hub.set_activity(DictationActivity::Idle);
@@ -616,6 +842,7 @@ fn open_mic(
     .map_err(|err| classify_mic_error(&err, ui))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn discard_recording(
     app: &AppHandle,
     hub: &HotkeyHub,
@@ -623,15 +850,18 @@ fn discard_recording(
     mic: &mut Option<cpal::Stream>,
     escape_capture: &mut Option<EscapeCapture>,
     rt_tx: &Sender<RtCommand>,
-    overlay_runtime: &mut OverlayRuntime,
+    overlay: &mut OverlayState,
+    test: &mut TestState,
 ) {
     if let Some(esc) = escape_capture.take() {
         drop(esc);
     }
-    mic.take();
+    stop_mic(mic);
     let _ = rt_tx.send(RtCommand::Cancel);
     hub.set_activity(DictationActivity::Idle);
-    hide_immediate(app, overlay_runtime);
+    hide_immediate(app, &mut overlay.runtime);
+    overlay.partial.clear();
+    test.reply(Ok(String::new()));
     fsm.note_idle();
     set_phase(app, StatusState::Idle);
 }
@@ -665,6 +895,24 @@ fn set_phase(app: &AppHandle, status: StatusState) {
 fn show_error_forced(app: &AppHandle, message: String) {
     crate::shell_report::enter_error(app, message, true);
     sync_tray_from_app(app);
+}
+
+#[cfg(target_os = "macos")]
+fn set_macos_hotkey_notices(app: &AppHandle, toggle: &Shortcut) {
+    update_shell(app, |shell| {
+        let ui = shell.ui_language;
+        let mut lines = Vec::new();
+        if !crate::macos::accessibility::is_trusted(false) {
+            lines.push(text(ui, "status.notice.macos_accessibility").to_owned());
+        }
+        if toggle.to_string() == "Option+Space" {
+            lines.push(text(ui, "status.notice.macos_option_space").to_owned());
+        }
+        if !lines.is_empty() {
+            shell.notice = Some(lines.join("\n\n"));
+        }
+    });
+    emit_refresh(app);
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]

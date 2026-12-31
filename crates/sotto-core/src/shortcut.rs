@@ -29,7 +29,13 @@ impl Modifier {
     pub fn canonical_name(self) -> &'static str {
         match self {
             Modifier::Ctrl => "Ctrl",
-            Modifier::Alt => "Alt",
+            Modifier::Alt => {
+                if cfg!(target_os = "macos") {
+                    "Option"
+                } else {
+                    "Alt"
+                }
+            }
             Modifier::Option => "Option",
             Modifier::Shift => "Shift",
             Modifier::Cmd => {
@@ -45,7 +51,13 @@ impl Modifier {
     fn parse(token: &str) -> Option<Modifier> {
         match token.to_ascii_lowercase().as_str() {
             "ctrl" | "control" => Some(Modifier::Ctrl),
-            "alt" => Some(Modifier::Alt),
+            "alt" => {
+                if cfg!(target_os = "macos") {
+                    Some(Modifier::Option)
+                } else {
+                    Some(Modifier::Alt)
+                }
+            }
             "option" | "opt" => Some(Modifier::Option),
             "shift" => Some(Modifier::Shift),
             "cmd" | "command" | "super" | "meta" => Some(Modifier::Cmd),
@@ -210,7 +222,10 @@ impl Shortcut {
                 return Err(ShortcutError::ReservedKey("Escape".to_owned()));
             }
             if let Some(press) = ModifierPress::parse(token) {
-                if modifiers.iter().any(|m| m.modifier == press.modifier) {
+                if modifiers
+                    .iter()
+                    .any(|m| modifiers_conflict(m.modifier, press.modifier))
+                {
                     return Err(ShortcutError::Parse(text.to_owned()));
                 }
                 modifiers.push(press);
@@ -229,10 +244,10 @@ impl Shortcut {
                     return Err(ShortcutError::MissingModifier);
                 }
                 modifiers.sort_by_key(|m| m.modifier);
-                Ok(Shortcut::Combo { modifiers, key })
+                Ok(Shortcut::Combo { modifiers, key }.normalize_platform())
             }
             None => match modifiers.as_slice() {
-                [only] => Ok(Shortcut::ModifierOnly(*only)),
+                [only] => Ok(Shortcut::ModifierOnly(*only).normalize_platform()),
                 _ => Err(ShortcutError::InvalidModifierOnly),
             },
         }
@@ -242,7 +257,51 @@ impl Shortcut {
     pub fn parse_for(text: &str, role: ShortcutRole) -> Result<Shortcut, ShortcutError> {
         let shortcut = Shortcut::parse(text)?;
         validate_for(&shortcut, role)?;
-        Ok(shortcut)
+        Ok(shortcut.normalize_platform())
+    }
+
+    /// Rewrites legacy `Alt` tokens to `Option` on macOS builds.
+    pub fn normalize_platform(self) -> Shortcut {
+        if !cfg!(target_os = "macos") {
+            return self;
+        }
+        match self {
+            Shortcut::ModifierOnly(press) => Shortcut::ModifierOnly(normalize_press(press)),
+            Shortcut::Combo { modifiers, key } => Shortcut::Combo {
+                modifiers: modifiers.into_iter().map(normalize_press).collect(),
+                key,
+            },
+        }
+    }
+}
+
+fn normalize_press(press: ModifierPress) -> ModifierPress {
+    let modifier = match press.modifier {
+        Modifier::Alt => Modifier::Option,
+        other => other,
+    };
+    ModifierPress {
+        modifier,
+        right: press.right,
+    }
+}
+
+fn modifiers_conflict(a: Modifier, b: Modifier) -> bool {
+    if a == b {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        matches!(
+            (a, b),
+            (Modifier::Alt, Modifier::Option)
+                | (Modifier::Option, Modifier::Alt)
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (a, b);
+        false
     }
 }
 
@@ -291,10 +350,10 @@ pub fn default_push_to_talk() -> Shortcut {
     Shortcut::parse("Ctrl+Shift+Space").expect("default push-to-talk parses")
 }
 
-/// Default toggle shortcut: `Option+Space` on macOS, `Ctrl+Alt+Space` elsewhere.
+/// Default toggle shortcut: `Ctrl+Option+Space` on macOS, `Ctrl+Alt+Space` elsewhere.
 pub fn default_toggle_for(macos: bool) -> Shortcut {
     if macos {
-        Shortcut::parse("Option+Space").expect("default toggle parses")
+        Shortcut::parse("Ctrl+Option+Space").expect("default toggle parses")
     } else {
         Shortcut::parse("Ctrl+Alt+Space").expect("default toggle parses")
     }
@@ -350,11 +409,24 @@ mod tests {
         Shortcut::parse(s).unwrap_or_else(|e| panic!("{s:?} should parse: {e}"))
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn alt_spellings_normalize_to_option_on_macos() {
+        assert_eq!(parse("Alt").to_string(), "Option");
+        assert_eq!(parse("Ctrl+Alt+Space").to_string(), "Ctrl+Option+Space");
+        assert_eq!(parse("alt+tab").to_string(), "Option+Tab");
+    }
+
     #[test]
     fn defaults_have_the_documented_canonical_strings() {
         assert_eq!(default_push_to_talk().to_string(), "Ctrl+Shift+Space");
-        assert_eq!(default_toggle_for(true).to_string(), "Option+Space");
-        assert_eq!(default_toggle_for(false).to_string(), "Ctrl+Alt+Space");
+        assert_eq!(default_toggle_for(true).to_string(), "Ctrl+Option+Space");
+        let non_mac_toggle = if cfg!(target_os = "macos") {
+            "Ctrl+Option+Space"
+        } else {
+            "Ctrl+Alt+Space"
+        };
+        assert_eq!(default_toggle_for(false).to_string(), non_mac_toggle);
         assert_eq!(default_toggle().to_string(), default_toggle_for(cfg!(target_os = "macos")).to_string());
     }
 
@@ -364,13 +436,13 @@ mod tests {
             vec![
                 "Ctrl+Shift+Space",
                 "Option+Space",
-                "Ctrl+Alt+Space",
+                "Ctrl+Option+Space",
                 "Cmd+A",
                 "Right Ctrl",
                 "Right Option",
                 "Shift+F5",
                 "Ctrl+1",
-                "Alt+Tab",
+                "Option+Tab",
             ]
         } else {
             vec![

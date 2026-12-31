@@ -26,3 +26,8 @@ core-graphics = "0.24"
 opt-level = 3
 lto = "thin"
 codegen-units = 1
+
+# `cargo tauri dev` uses the dev profile; unoptimized tinyasr inference is ~10-20x
+# slower than release, which makes dictation latency in development unrealistic.
+[profile.dev.package.tinyasr]
+opt-level = 3

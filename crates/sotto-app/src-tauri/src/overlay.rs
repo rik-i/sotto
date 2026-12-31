@@ -197,8 +197,12 @@ fn tail_words(text: &str, count: usize) -> String {
     }
     let tail: Vec<_> = words.into_iter().rev().take(count).collect::<Vec<_>>().into_iter().rev().collect();
     let joined = tail.join(" ");
-    if joined.len() > 48 {
-        format!("…{}", &joined[joined.len().saturating_sub(45)..])
+    // Slice by characters, never by bytes: Cyrillic text is multi-byte and a byte
+    // index inside a character panics.
+    let total = joined.chars().count();
+    if total > 48 {
+        let tail: String = joined.chars().skip(total - 45).collect();
+        format!("…{tail}")
     } else {
         joined
     }
@@ -224,4 +228,40 @@ fn with_overlay_window(app: &AppHandle, f: impl FnOnce(&WebviewWindow)) {
         return;
     };
     f(&window);
+}
+#[cfg(test)]
+mod tests {
+    use super::tail_words;
+
+    #[test]
+    fn tail_words_empty_is_ellipsis() {
+        assert_eq!(tail_words("", 3), "…");
+        assert_eq!(tail_words("   ", 3), "…");
+    }
+
+    #[test]
+    fn tail_words_keeps_the_last_three_words() {
+        assert_eq!(tail_words("Раз, два, три, четыре", 3), "два, три, четыре");
+    }
+
+    #[test]
+    fn tail_words_truncates_long_cyrillic_text_without_panicking() {
+        // Every length around the 48-byte/48-char threshold, with 2-byte characters.
+        for n in 20..60 {
+            let word = "ж".repeat(n);
+            let text = format!("{word} {word} {word}");
+            let out = tail_words(&text, 3);
+            assert!(out.starts_with('…'), "{out}");
+            assert_eq!(out.chars().count(), 46, "n={n}: {out}");
+        }
+    }
+
+    #[test]
+    fn tail_words_handles_emoji_and_mixed_scripts() {
+        let text = "ok 👍🏽 очень длинное-слово ещё-одно-длинное-слово и-совсем-длинное-слово-да";
+        let out = tail_words(text, 3);
+        assert!(out.starts_with('…'), "{out}");
+        assert_eq!(out.chars().count(), 46, "{out}");
+        assert!(out.ends_with("-слово-да"), "{out}");
+    }
 }

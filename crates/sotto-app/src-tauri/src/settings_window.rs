@@ -56,11 +56,19 @@ pub(crate) struct SettingsPatch {
 
 #[tauri::command]
 pub(crate) fn get_settings_editor(shell: State<'_, Mutex<ShellState>>) -> SettingsEditorView {
-    let shell = shell.lock().expect("shell");
     let settings = SettingsStore::for_app()
         .map(|s| s.load())
         .unwrap_or_default();
-    build_editor(&shell, &settings, None)
+    let mut shell = shell.lock().expect("shell");
+    shell.ui_language = settings.ui_language;
+    shell.recognition_language = settings.language;
+    build_editor(&settings, None)
+}
+
+#[tauri::command]
+pub(crate) fn get_strings_catalog(ui_language: String) -> std::collections::BTreeMap<String, String> {
+    let ui = UiLanguage::parse(&ui_language).unwrap_or(UiLanguage::DEFAULT);
+    strings::catalog(ui)
 }
 
 #[tauri::command]
@@ -100,12 +108,11 @@ pub(crate) fn save_settings(
         shell.recognition_language = current.language;
     }
     if prev_ui != current.ui_language {
+        crate::apply_window_titles(&app, current.ui_language);
         rebuild_tray(&app, current.ui_language).map_err(|e| e.to_string())?;
     }
     refresh_all_windows(&app);
-    let shell = shell.lock().expect("shell");
     Ok(build_editor(
-        &shell,
         &current,
         Some(text(current.ui_language, "settings.saved").to_owned()),
     ))
@@ -115,13 +122,19 @@ pub(crate) fn open_settings(app: &AppHandle) {
     let Some(window) = app.get_webview_window(SETTINGS_WINDOW) else {
         return;
     };
+    let ui = app
+        .state::<Mutex<ShellState>>()
+        .lock()
+        .map(|shell| shell.ui_language)
+        .unwrap_or(sotto_core::settings::UiLanguage::DEFAULT);
+    crate::apply_window_titles(app, ui);
     let _ = window.show();
     let _ = window.set_focus();
     let _ = window.emit("settings-refresh", ());
 }
 
-fn build_editor(shell: &ShellState, settings: &Settings, message: Option<String>) -> SettingsEditorView {
-    let lang = shell.ui_language;
+fn build_editor(settings: &Settings, message: Option<String>) -> SettingsEditorView {
+    let lang = settings.ui_language;
     SettingsEditorView {
         catalog: strings::catalog(lang),
         language: settings.language.to_string(),
@@ -149,7 +162,7 @@ fn build_editor(shell: &ShellState, settings: &Settings, message: Option<String>
                 is_default: d.is_default,
             })
             .collect(),
-        input_device_note: device_fallback_note(settings, shell.ui_language),
+        input_device_note: device_fallback_note(settings, lang),
         message,
     }
 }

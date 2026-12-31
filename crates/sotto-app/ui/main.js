@@ -11,7 +11,12 @@ async function refresh() {
   document.getElementById("language-value").textContent = view.language_label;
   document.getElementById("partial-label").textContent =
     view.catalog["status.partial"];
-  document.getElementById("partial-text").textContent = view.partial_display;
+  const partialEl = document.getElementById("partial-text");
+  partialEl.textContent = view.partial_display;
+  partialEl.classList.toggle(
+    "muted",
+    view.partial_display === view.catalog["status.partial.empty"],
+  );
   document.getElementById("btn-settings").textContent =
     view.catalog["status.settings"];
   document.getElementById("btn-quit").textContent = view.catalog["status.quit"];

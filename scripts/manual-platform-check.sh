@@ -5,7 +5,7 @@ set -euo pipefail
 
 echo "1. Launch from tray; status window shows idle after models load."
 echo "2. PTT (Ctrl+Shift+Space): hold, speak, release → paste into focused editor."
-echo "3. Toggle (Ctrl+Alt+Space or Option+Space on macOS): start/stop recording."
+echo "3. Toggle (Ctrl+Alt+Space, on macOS Ctrl+Option+Space): start/stop recording."
 echo "4. Esc during recording cancels without paste (global on Win/X11; local on Wayland)."
 echo "5. Settings: change shortcut, save, restart — shortcut persists."
 echo "6. Paste into another app; clipboard restored after ~500ms when injection succeeds."

@@ -1,7 +1,15 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Mutex;
 
+use sotto_core::language::LanguageMode;
 use sotto_core::shortcut::Shortcut;
+
+#[derive(Debug)]
+pub(crate) struct SettingsTestRequest {
+    pub language: LanguageMode,
+    pub stop_rx: Receiver<()>,
+    pub result_tx: Sender<Result<String, String>>,
+}
 
 #[derive(Debug)]
 pub(crate) enum HotkeyHubMsg {
@@ -10,6 +18,7 @@ pub(crate) enum HotkeyHubMsg {
     ApplyShortcuts { push_to_talk: Shortcut, toggle: Shortcut },
     TrayToggle,
     TrayCancel,
+    StartSettingsTest(SettingsTestRequest),
     Quit,
 }
 
@@ -71,9 +80,12 @@ impl HotkeyHub {
         }
     }
 
-    pub fn send(&self, msg: HotkeyHubMsg) {
+    /// Returns `false` when the dictation orchestrator is not running yet (models still loading).
+    pub fn send(&self, msg: HotkeyHubMsg) -> bool {
         if let Some(tx) = self.tx.lock().expect("hub tx").as_ref() {
-            let _ = tx.send(msg);
+            tx.send(msg).is_ok()
+        } else {
+            false
         }
     }
 

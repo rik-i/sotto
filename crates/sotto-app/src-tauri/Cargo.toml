@@ -18,6 +18,7 @@ tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
 log = "0.4"
+time = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sotto-core = { path = "../../sotto-core" }
@@ -40,6 +41,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "NSPasteboardItem",
   "NSWorkspace",
   "NSRunningApplication",
+  "NSApplication",
   "libc",
 ] }
 libc = "0.2"

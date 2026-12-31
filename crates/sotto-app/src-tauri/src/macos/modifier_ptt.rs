@@ -157,6 +157,9 @@ impl ModifierPttMonitor {
                     )
                 };
                 if tap_port.is_null() {
+                    log::warn!(
+                        "modifier PTT event tap failed (enable Accessibility for Sotto)"
+                    );
                     return;
                 }
                 state.tap_port = tap_port;

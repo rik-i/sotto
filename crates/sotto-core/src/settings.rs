@@ -90,6 +90,34 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Adjusts shortcuts that do not work reliably on the running platform.
+    pub fn repaired_for_platform(self) -> Settings {
+        #[cfg(target_os = "macos")]
+        {
+            let mut settings = self;
+            let defaults = Settings::default();
+            if matches!(
+                settings.push_to_talk_shortcut,
+                Shortcut::ModifierOnly(_)
+            ) {
+                settings.push_to_talk_shortcut = defaults.push_to_talk_shortcut.clone();
+            }
+            let risky_toggle = settings.toggle_shortcut.to_string();
+            if risky_toggle == "Option+Space" || matches!(settings.toggle_shortcut, Shortcut::ModifierOnly(_))
+            {
+                settings.toggle_shortcut = defaults.toggle_shortcut.clone();
+            }
+            if settings.toggle_shortcut == settings.push_to_talk_shortcut {
+                settings.toggle_shortcut = defaults.toggle_shortcut.clone();
+            }
+            settings
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self
+        }
+    }
+
     /// Reads settings from a parsed JSON value, field by field.
     ///
     /// Anything missing, of the wrong type, or invalid falls back to its default.
@@ -248,9 +276,22 @@ impl SettingsStore {
     /// overwrites the file with the normalized values.
     pub fn load(&self) -> Settings {
         match std::fs::read_to_string(&self.path) {
-            Ok(text) => Settings::from_json_str(&text),
+            Ok(text) => Settings::from_json_str(&text).repaired_for_platform(),
             Err(_) => Settings::default(),
         }
+    }
+
+    /// Loads settings and writes back when platform repair changed them.
+    pub fn load_migrated(&self) -> Settings {
+        let raw = match std::fs::read_to_string(&self.path) {
+            Ok(text) => Settings::from_json_str(&text),
+            Err(_) => return Settings::default(),
+        };
+        let fixed = raw.clone().repaired_for_platform();
+        if fixed != raw {
+            let _ = self.save(&fixed);
+        }
+        fixed
     }
 
     /// Writes the settings, creating the app data directory if needed.
@@ -286,7 +327,7 @@ mod tests {
         assert_eq!(s.ui_language, UiLanguage::En);
         assert_eq!(s.push_to_talk_shortcut.to_string(), "Ctrl+Shift+Space");
         let expected_toggle = if cfg!(target_os = "macos") {
-            "Option+Space"
+            "Ctrl+Option+Space"
         } else {
             "Ctrl+Alt+Space"
         };
@@ -347,7 +388,12 @@ mod tests {
             "toggle_shortcut": "Right Alt",
         }));
         // A modifier-only value is rejected for toggle and falls back to the default.
-        assert_eq!(s.push_to_talk_shortcut.to_string(), "Alt+Shift+R");
+        let ptt = if cfg!(target_os = "macos") {
+            "Option+Shift+R"
+        } else {
+            "Alt+Shift+R"
+        };
+        assert_eq!(s.push_to_talk_shortcut.to_string(), ptt);
         assert_eq!(s.toggle_shortcut, shortcut::default_toggle());
 
         let s = parse(json!({
@@ -371,7 +417,12 @@ mod tests {
             "toggle_shortcut": "Ctrl+Alt+Space",
         }));
         assert_eq!(s.push_to_talk_shortcut.to_string(), "Right Option");
-        assert_eq!(s.toggle_shortcut.to_string(), "Ctrl+Alt+Space");
+        let toggle = if cfg!(target_os = "macos") {
+            "Ctrl+Option+Space"
+        } else {
+            "Ctrl+Alt+Space"
+        };
+        assert_eq!(s.toggle_shortcut.to_string(), toggle);
     }
 
     #[test]

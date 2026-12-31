@@ -1,5 +1,7 @@
 use std::cell::RefCell;
 use std::sync::mpsc;
+use std::sync::OnceLock;
+use std::thread::ThreadId;
 
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::GlobalHotKeyManager;
@@ -8,9 +10,14 @@ use tauri::AppHandle;
 
 use crate::hotkeys::hotkey_from_shortcut;
 
+static HOTKEY_UI_THREAD: OnceLock<ThreadId> = OnceLock::new();
+
 thread_local! {
     static MANAGER: RefCell<Option<MainHotkeys>> = const { RefCell::new(None) };
-    static IS_MAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn on_hotkey_ui_thread() -> bool {
+    HOTKEY_UI_THREAD.get() == Some(&std::thread::current().id())
 }
 
 struct MainHotkeys {
@@ -39,7 +46,7 @@ impl MainHotkeys {
 }
 
 pub fn init() -> Result<(), String> {
-    IS_MAIN.with(|flag| flag.set(true));
+    let _ = HOTKEY_UI_THREAD.get_or_init(|| std::thread::current().id());
     MANAGER.with(|slot| {
         if slot.borrow().is_none() {
             *slot.borrow_mut() = Some(MainHotkeys::new()?);
@@ -104,7 +111,7 @@ pub fn run_on_main<T: Send + 'static>(
     app: &AppHandle,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, String> {
-    if is_main_thread() {
+    if on_hotkey_ui_thread() {
         return Ok(f());
     }
     let (tx, rx) = mpsc::channel();
@@ -116,6 +123,11 @@ pub fn run_on_main<T: Send + 'static>(
         .map_err(|_| "main thread dropped hotkey work".to_owned())
 }
 
-fn is_main_thread() -> bool {
-    IS_MAIN.with(std::cell::Cell::get)
+/// Run hotkey hub side effects on the next main-loop turn so invoke handlers can return first.
+pub fn defer_on_main_loop<F>(app: &AppHandle, f: F)
+where
+    F: FnOnce() + Send + 'static,
+{
+    let app = app.clone();
+    let _ = app.run_on_main_thread(f);
 }

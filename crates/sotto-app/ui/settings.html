@@ -8,69 +8,90 @@
   </head>
   <body>
     <main class="panel settings">
-      <header>
-        <h1 id="title"></h1>
-        <p id="saved-message" class="notice" hidden></p>
-      </header>
+      <p id="saved-message" class="notice callout success" hidden></p>
 
-      <label class="field">
-        <span id="label-input-device"></span>
-        <select id="input-device"></select>
-        <p id="input-device-note" class="notice" hidden></p>
-        <div class="level-meter" aria-hidden="true">
-          <div id="level-bar" class="level-bar"></div>
+      <nav class="tabs" role="tablist" id="settings-tabs" aria-label="Settings sections">
+        <button type="button" class="tab" role="tab" data-tab="general" id="tab-general"></button>
+        <button type="button" class="tab" role="tab" data-tab="dictation" id="tab-dictation"></button>
+        <button type="button" class="tab" role="tab" data-tab="shortcuts" id="tab-shortcuts"></button>
+        <button type="button" class="tab" role="tab" data-tab="replacements" id="tab-replacements"></button>
+      </nav>
+
+      <div class="content">
+        <section class="card tab-panel" data-panel="general" role="tabpanel">
+          <label class="field">
+            <span id="label-language"></span>
+            <select id="language"></select>
+          </label>
+
+          <label class="field">
+            <span id="label-ui-language"></span>
+            <select id="ui-language"></select>
+          </label>
+
+          <label class="field checkbox">
+            <input type="checkbox" id="append-space" />
+            <span id="label-append-space"></span>
+          </label>
+          <label class="field checkbox">
+            <input type="checkbox" id="sound-feedback" />
+            <span id="label-sound-feedback"></span>
+          </label>
+          <label class="field checkbox">
+            <input type="checkbox" id="overlay-enabled" />
+            <span id="label-overlay-enabled"></span>
+          </label>
+          <label class="field checkbox">
+            <input type="checkbox" id="autostart" />
+            <span id="label-autostart"></span>
+          </label>
+        </section>
+
+        <div class="tab-panel tab-stack" data-panel="dictation" role="tabpanel" hidden>
+          <section class="card">
+            <label class="field">
+              <span id="label-input-device"></span>
+              <select id="input-device"></select>
+              <div class="level-meter" aria-hidden="true">
+                <div id="level-bar" class="level-bar"></div>
+              </div>
+              <p id="input-device-note" class="notice" hidden></p>
+            </label>
+          </section>
+
+          <section class="card test-dictation">
+            <h2 id="label-test-dictation" class="section-title"></h2>
+            <p id="test-dictation-hint" class="notice"></p>
+            <label class="field">
+              <span id="label-test-dictation-field"></span>
+              <textarea id="test-dictation-output" rows="6"></textarea>
+            </label>
+            <p id="test-dictation-status" class="notice" hidden></p>
+            <button type="button" id="btn-test-dictation"></button>
+          </section>
         </div>
-      </label>
 
-      <label class="field">
-        <span id="label-language"></span>
-        <select id="language"></select>
-      </label>
+        <section class="card shortcut-block tab-panel" data-panel="shortcuts" role="tabpanel" hidden>
+          <h2 class="section-title" id="label-shortcuts"></h2>
+          <div class="shortcut-row">
+            <span id="label-shortcut-ptt" class="label"></span>
+            <code id="shortcut-ptt-value"></code>
+            <button type="button" id="btn-capture-ptt" class="secondary small"></button>
+          </div>
+          <div class="shortcut-row">
+            <span id="label-shortcut-toggle" class="label"></span>
+            <code id="shortcut-toggle-value"></code>
+            <button type="button" id="btn-capture-toggle" class="secondary small"></button>
+          </div>
+          <p id="shortcut-capture-hint" class="notice" hidden></p>
+        </section>
 
-      <label class="field">
-        <span id="label-ui-language"></span>
-        <select id="ui-language"></select>
-      </label>
-
-      <label class="field checkbox">
-        <input type="checkbox" id="append-space" />
-        <span id="label-append-space"></span>
-      </label>
-
-      <label class="field checkbox">
-        <input type="checkbox" id="sound-feedback" />
-        <span id="label-sound-feedback"></span>
-      </label>
-
-      <label class="field checkbox">
-        <input type="checkbox" id="overlay-enabled" />
-        <span id="label-overlay-enabled"></span>
-      </label>
-
-      <label class="field checkbox">
-        <input type="checkbox" id="autostart" />
-        <span id="label-autostart"></span>
-      </label>
-
-      <section class="shortcut-block">
-        <div class="shortcut-row">
-          <span id="label-shortcut-ptt" class="label"></span>
-          <code id="shortcut-ptt-value"></code>
-          <button type="button" id="btn-capture-ptt" class="secondary"></button>
-        </div>
-        <div class="shortcut-row">
-          <span id="label-shortcut-toggle" class="label"></span>
-          <code id="shortcut-toggle-value"></code>
-          <button type="button" id="btn-capture-toggle" class="secondary"></button>
-        </div>
-        <p id="shortcut-capture-hint" class="notice" hidden></p>
-      </section>
-
-      <section>
-        <h2 id="label-replacements" class="section-title"></h2>
-        <div id="replacements"></div>
-        <button type="button" id="btn-add-replacement" class="secondary"></button>
-      </section>
+        <section class="card tab-panel" data-panel="replacements" role="tabpanel" hidden>
+          <h2 id="label-replacements" class="section-title"></h2>
+          <div id="replacements"></div>
+          <button type="button" id="btn-add-replacement" class="secondary small"></button>
+        </section>
+      </div>
 
       <footer class="actions">
         <button type="button" id="btn-open-logs" class="secondary"></button>

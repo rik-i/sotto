@@ -34,6 +34,19 @@ impl Drop for LevelMeterHandle {
 
 pub struct LevelMeterSlot(pub Mutex<Option<LevelMeterHandle>>);
 
+/// Stops and clears the settings-window level meter, if one is running.
+pub fn stop_level_meter(app: &AppHandle) {
+    use tauri::Manager;
+    let slot = app.state::<LevelMeterSlot>();
+    let taken = match slot.0.lock() {
+        Ok(mut guard) => guard.take(),
+        Err(_) => None,
+    };
+    if let Some(mut meter) = taken {
+        meter.stop();
+    }
+}
+
 pub fn list_input_devices() -> Vec<InputDeviceInfo> {
     let host = cpal::default_host();
     let default_name = host
@@ -66,8 +79,10 @@ pub fn resolve_input_device(settings: &Settings) -> Result<cpal::Device, String>
     };
     if let Some(id) = &settings.input_device {
         if let Some(device) = note_missing(id) {
+            log::info!("input device: using selected {id}");
             return Ok(device);
         }
+        log::warn!("input device {id} not found; falling back to the default microphone");
         return host
             .default_input_device()
             .ok_or_else(|| "no microphone".to_string());
@@ -152,6 +167,7 @@ pub fn start_level_meter(app: AppHandle, device: cpal::Device) -> Result<LevelMe
                 let _ = app.emit("input-level", level);
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
+            let _ = stream.pause();
             drop(stream);
         })
         .map_err(|e| e.to_string())?;
@@ -169,6 +185,10 @@ pub fn open_mic_stream(
     let config = device.default_input_config().map_err(|e| e.to_string())?;
     let channels = config.channels();
     let rate = config.sample_rate().0;
+    log::info!(
+        "mic stream opened: device={:?} channels={channels} rate={rate}",
+        device.name().unwrap_or_default()
+    );
     let mut on_audio = on_audio;
     let mut on_error = on_error;
     let err_fn = move |e| {

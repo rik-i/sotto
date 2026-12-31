@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{
-    tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_notification::NotificationExt;
@@ -21,6 +21,7 @@ pub mod launch;
 mod logging;
 mod models_worker;
 mod notify;
+mod settings_dictation_test;
 mod settings_window;
 mod shell_report;
 mod hotkey_hub;
@@ -174,6 +175,16 @@ fn build_status_view(state: &ShellState) -> StatusView {
     }
 }
 
+/// Keeps the native window titles in the same language as the interface.
+pub(crate) fn apply_window_titles(app: &AppHandle, ui: UiLanguage) {
+    if let Some(window) = app.get_webview_window(STATUS_WINDOW) {
+        let _ = window.set_title(text(ui, "status.title"));
+    }
+    if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
+        let _ = window.set_title(text(ui, "settings.title"));
+    }
+}
+
 pub(crate) fn refresh_all_windows(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(STATUS_WINDOW) {
         let _ = window.emit("status-refresh", ());
@@ -190,6 +201,12 @@ fn ensure_app_dirs() {
     let _ = std::fs::create_dir_all(&data);
     if let Some(logs) = paths::logs_dir() {
         let _ = std::fs::create_dir_all(&logs);
+    }
+}
+
+fn repair_settings_on_disk() {
+    if let Some(store) = sotto_core::settings::SettingsStore::for_app() {
+        let _ = store.load_migrated();
     }
 }
 
@@ -216,6 +233,12 @@ pub(crate) fn show_status(app: &AppHandle) {
     let Some(window) = app.get_webview_window(STATUS_WINDOW) else {
         return;
     };
+    let ui = app
+        .state::<Mutex<ShellState>>()
+        .lock()
+        .map(|shell| shell.ui_language)
+        .unwrap_or(sotto_core::settings::UiLanguage::DEFAULT);
+    apply_window_titles(app, ui);
     show_status_without_focus(&window);
 }
 
@@ -232,25 +255,40 @@ pub(crate) fn rebuild_tray(app: &AppHandle, ui_language: UiLanguage) -> tauri::R
         shell.lock().expect("shell").ui_language
     };
 
-    TrayIconBuilder::with_id("main")
+    let menu = tray_menu::build_menu(app)?;
+    let mut builder = TrayIconBuilder::with_id("main")
         .icon_templated(icon)
         .tooltip(text(ui, "app.name"))
-        .show_menu_on_left_click(true)
+        .menu(&menu)
         .on_menu_event(|app, event| {
             tray_menu::handle_tray_event(app, event.id().as_ref());
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: tauri::tray::MouseButtonState::Up,
-                ..
-            } = event
-            {
-                show_status(tray.app_handle());
-            }
-        })
-        .build(app)?;
+        });
+
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .show_menu_on_left_click(false)
+            .show_menu_on_right_click(false)
+            .on_tray_icon_event(|tray, event| {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left | MouseButton::Right,
+                    button_state: MouseButtonState::Down,
+                    ..
+                } = event
+                {
+                    tray_menu::schedule_show_menu(tray.app_handle());
+                }
+            });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.show_menu_on_left_click(true);
+    }
+
+    builder.build(app)?;
     tray_menu::sync_tray_from_app(app);
+    #[cfg(target_os = "macos")]
+    tray_menu::warmup_status_item_menu();
     Ok(())
 }
 
@@ -289,6 +327,7 @@ fn open_settings(app: AppHandle) {
 
 #[tauri::command]
 fn cancel_recording_from_settings(app: AppHandle) {
+    settings_dictation_test::cancel_settings_dictation_test(&app);
     let signals = app.state::<DictationCancel>();
     if let Some(tx) = signals.0.lock().expect("cancel").clone() {
         let _ = tx.send(());
@@ -332,12 +371,14 @@ fn open_microphone_settings(app: AppHandle) -> Result<(), String> {
 fn dispatch_instance_command(app: &AppHandle, command: InstanceCommand) {
     match command {
         InstanceCommand::ShowStatus => show_status(app),
-        InstanceCommand::Toggle => app
-            .state::<crate::hotkey_hub::HotkeyHub>()
-            .send(crate::hotkey_hub::HotkeyHubMsg::TrayToggle),
-        InstanceCommand::Cancel => app
-            .state::<crate::hotkey_hub::HotkeyHub>()
-            .send(crate::hotkey_hub::HotkeyHubMsg::TrayCancel),
+        InstanceCommand::Toggle => {
+            app.state::<crate::hotkey_hub::HotkeyHub>()
+                .send(crate::hotkey_hub::HotkeyHubMsg::TrayToggle);
+        }
+        InstanceCommand::Cancel => {
+            app.state::<crate::hotkey_hub::HotkeyHub>()
+                .send(crate::hotkey_hub::HotkeyHubMsg::TrayCancel);
+        }
         InstanceCommand::PasteLast => {
             let _ = crate::paste_last::paste_last_transcript(app);
         }
@@ -348,9 +389,10 @@ pub(crate) struct Quitting(pub AtomicBool);
 
 pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
     ensure_app_dirs();
+    repair_settings_on_disk();
 
     let settings = SettingsStore::for_app()
-        .map(|store| store.load())
+        .map(|store| store.load_migrated())
         .unwrap_or_default();
     let first_launch = is_first_launch();
     let shell = ShellState::from_settings(&settings);
@@ -359,6 +401,7 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
     let instance = Arc::new(Mutex::new(instance));
 
     let mut builder = tauri::Builder::default()
+        .enable_macos_default_menu(false)
         .plugin(logging::file_plugin_builder().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init());
@@ -376,14 +419,16 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
         .manage(tray_state::LastTranscript(std::sync::Mutex::new(None)))
         .manage(cold_flags);
 
-    let builder =
-        builder.manage(crate::audio_devices::LevelMeterSlot(std::sync::Mutex::new(None)));
+    let builder = builder
+        .manage(crate::audio_devices::LevelMeterSlot(std::sync::Mutex::new(None)))
+        .manage(settings_dictation_test::SettingsDictationTest::new());
 
     builder
         .invoke_handler(tauri::generate_handler![
             get_status_view,
             open_settings,
             settings_window::get_settings_editor,
+            settings_window::get_strings_catalog,
             settings_window::save_settings,
             cancel_recording_from_settings,
             shortcut_capture::begin_shortcut_capture,
@@ -392,6 +437,9 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
             shortcut_capture::get_capture_status,
             settings_window::start_input_level_meter,
             settings_window::stop_input_level_meter,
+            settings_dictation_test::settings_dictation_test_active,
+            settings_dictation_test::begin_settings_dictation_test,
+            settings_dictation_test::finish_settings_dictation_test,
             retry_models,
             quit_app,
             logging::open_logs_folder,
@@ -404,6 +452,7 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
+            apply_window_titles(app.handle(), settings.ui_language);
             let tray_result = rebuild_tray(app.handle(), settings.ui_language);
             let tray_available = tray_result.is_ok();
             if let Err(err) = tray_result {
@@ -476,24 +525,50 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if matches!(window.label(), STATUS_WINDOW | SETTINGS_WINDOW)
-                && let WindowEvent::Focused(true) = event
-            {
-                let _ = window.emit("status-refresh", ());
-            }
-            if window.label() != STATUS_WINDOW {
-                return;
+            if let WindowEvent::Focused(true) = event {
+                match window.label() {
+                    STATUS_WINDOW => {
+                        let _ = window.emit("status-refresh", ());
+                    }
+                    SETTINGS_WINDOW => {
+                        let _ = window.emit("settings-refresh", ());
+                    }
+                    _ => {}
+                }
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let closable = window
-                    .app_handle()
-                    .state::<Mutex<ShellState>>()
-                    .lock()
-                    .map(|s| s.status_closable)
-                    .unwrap_or(true);
-                if closable {
-                    let _ = window.hide();
+                match window.label() {
+                    STATUS_WINDOW => {
+                        api.prevent_close();
+                        let closable = window
+                            .app_handle()
+                            .state::<Mutex<ShellState>>()
+                            .lock()
+                            .map(|s| s.status_closable)
+                            .unwrap_or(true);
+                        if closable {
+                            let _ = window.hide();
+                        }
+                    }
+                    SETTINGS_WINDOW => {
+                        // Keep the window alive so it can be reopened from the tray or
+                        // the status window; closing just hides it.
+                        api.prevent_close();
+                        let app = window.app_handle();
+                        settings_dictation_test::cancel_settings_dictation_test(app);
+                        if let Some(tx) = app
+                            .state::<DictationCancel>()
+                            .0
+                            .lock()
+                            .ok()
+                            .and_then(|g| g.clone())
+                        {
+                            let _ = tx.send(());
+                        }
+                        audio_devices::stop_level_meter(app);
+                        let _ = window.hide();
+                    }
+                    _ => {}
                 }
             }
         })
