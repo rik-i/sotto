@@ -134,7 +134,7 @@ unsafe fn copy_hglobal(handle: HANDLE) -> Option<Vec<u8>> {
         return None;
     }
     let bytes = unsafe { std::slice::from_raw_parts(ptr as *const u8, size) }.to_vec();
-    unsafe { let _ = GlobalUnlock(hglobal) };
+    let _ = unsafe { GlobalUnlock(hglobal) };
     Some(bytes)
 }
 
@@ -226,7 +226,7 @@ unsafe fn copy_enhmetafile(handle: HANDLE) -> Option<Vec<u8>> {
 
 unsafe fn restore_enhmetafile(bytes: &[u8]) -> bool {
     let hemf = unsafe { SetEnhMetaFileBits(bytes) };
-    if hemf.0 == 0 {
+    if hemf.is_invalid() {
         return false;
     }
     unsafe { SetClipboardData(CF_ENHMETAFILE.0 as u32, HANDLE(hemf.0)) }.is_ok()
@@ -259,11 +259,20 @@ unsafe fn restore_metafile(bytes: &[u8]) -> bool {
     if bytes.len() < 12 {
         return false;
     }
-    let mm = i32::from_le_bytes(bytes[0..4].try_into().ok()?);
-    let x_ext = i32::from_le_bytes(bytes[4..8].try_into().ok()?);
-    let y_ext = i32::from_le_bytes(bytes[8..12].try_into().ok()?);
+    let Ok(mm_bytes) = bytes[0..4].try_into() else {
+        return false;
+    };
+    let Ok(x_bytes) = bytes[4..8].try_into() else {
+        return false;
+    };
+    let Ok(y_bytes) = bytes[8..12].try_into() else {
+        return false;
+    };
+    let mm = i32::from_le_bytes(mm_bytes);
+    let x_ext = i32::from_le_bytes(x_bytes);
+    let y_ext = i32::from_le_bytes(y_bytes);
     let hmf = unsafe { SetMetaFileBitsEx(&bytes[12..]) };
-    if hmf.0 == 0 {
+    if hmf.is_invalid() {
         return false;
     }
     let pict = METAFILEPICT {

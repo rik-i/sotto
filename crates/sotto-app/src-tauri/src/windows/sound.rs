@@ -1,10 +1,10 @@
 use sotto_core::settings::SettingsStore;
-use windows::Win32::System::Services::MessageBeep;
+use windows::Win32::System::Diagnostics::Debug::Beep;
 
 pub fn play_record_start_if_enabled() {
     if sound_enabled() {
         std::thread::spawn(|| unsafe {
-            let _ = MessageBeep(0xFFFFFFFF);
+            let _ = Beep(880, 60);
         });
     }
 }

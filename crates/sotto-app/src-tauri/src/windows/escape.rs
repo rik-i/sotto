@@ -1,9 +1,9 @@
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::mpsc;
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, PeekMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
@@ -13,15 +13,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 pub struct EscapeCapture {
     stop: mpsc::Sender<()>,
-    hook: AtomicPtr<std::ffi::c_void>,
+    hook: Arc<AtomicPtr<std::ffi::c_void>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl EscapeCapture {
     pub fn install(cancel_tx: mpsc::Sender<()>) -> Option<Self> {
         let (stop_tx, stop_rx) = mpsc::channel();
-        let hook_store = AtomicPtr::new(std::ptr::null_mut());
-        let thread_hook = hook_store.clone();
+        let hook_store = Arc::new(AtomicPtr::new(std::ptr::null_mut()));
+        let thread_hook = Arc::clone(&hook_store);
         let thread_cancel = cancel_tx.clone();
         let held_at_start = escape_down();
         let handle = thread::Builder::new()
@@ -33,7 +33,7 @@ impl EscapeCapture {
                     SetWindowsHookExW(
                         WH_KEYBOARD_LL,
                         Some(escape_hook),
-                        GetModuleHandleW(None).ok(),
+                        HINSTANCE::default(),
                         0,
                     )
                 };
@@ -42,11 +42,12 @@ impl EscapeCapture {
                 unsafe {
                     ESCAPE_USER_DATA = cancel_ptr;
                     let mut msg = MSG::default();
+                    let hwnd_all = HWND(std::ptr::null_mut());
                     loop {
                         if stop_rx.try_recv().is_ok() {
                             break;
                         }
-                        while PeekMessageW(&mut msg, HWND(0), 0, 0, PM_REMOVE).as_bool() {
+                        while PeekMessageW(&mut msg, hwnd_all, 0, 0, PM_REMOVE).0 != 0 {
                             DispatchMessageW(&msg);
                         }
                         thread::sleep(std::time::Duration::from_millis(10));
@@ -77,24 +78,28 @@ impl Drop for EscapeCapture {
 static mut ESCAPE_USER_DATA: *mut mpsc::Sender<()> = std::ptr::null_mut();
 static ESCAPE_HELD: AtomicBool = AtomicBool::new(false);
 
+fn null_hook() -> HHOOK {
+    HHOOK(std::ptr::null_mut())
+}
+
 unsafe extern "system" fn escape_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code as u32 != HC_ACTION {
-        return unsafe { CallNextHookEx(HHOOK(0), code, wparam, lparam) };
+        return unsafe { CallNextHookEx(null_hook(), code, wparam, lparam) };
     }
     let kbd = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
     if kbd.vkCode != VK_ESCAPE.0 as u32 {
-        return unsafe { CallNextHookEx(HHOOK(0), code, wparam, lparam) };
+        return unsafe { CallNextHookEx(null_hook(), code, wparam, lparam) };
     }
     let key_up = (kbd.flags.0 & LLKHF_UP.0) != 0
         || wparam.0 == windows::Win32::UI::WindowsAndMessaging::WM_KEYUP as usize
         || wparam.0 == windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYUP as usize;
     if key_up {
         ESCAPE_HELD.store(false, Ordering::SeqCst);
-        return unsafe { CallNextHookEx(HHOOK(0), code, wparam, lparam) };
+        return unsafe { CallNextHookEx(null_hook(), code, wparam, lparam) };
     }
     let keydown = wparam.0 == WM_KEYDOWN as usize || wparam.0 == WM_SYSKEYDOWN as usize;
     if !keydown {
-        return unsafe { CallNextHookEx(HHOOK(0), code, wparam, lparam) };
+        return unsafe { CallNextHookEx(null_hook(), code, wparam, lparam) };
     }
     if ESCAPE_HELD.swap(true, Ordering::SeqCst) {
         return LRESULT(1);
@@ -106,7 +111,7 @@ unsafe extern "system" fn escape_hook(code: i32, wparam: WPARAM, lparam: LPARAM)
         }
         return LRESULT(1);
     }
-    unsafe { CallNextHookEx(HHOOK(0), code, wparam, lparam) }
+    unsafe { CallNextHookEx(null_hook(), code, wparam, lparam) }
 }
 
 fn escape_down() -> bool {
