@@ -86,7 +86,7 @@ unsafe extern "system" fn escape_hook(code: i32, wparam: WPARAM, lparam: LPARAM)
     if code as u32 != HC_ACTION {
         return unsafe { CallNextHookEx(null_hook(), code, wparam, lparam) };
     }
-    let kbd = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+    let kbd = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
     if kbd.vkCode != VK_ESCAPE.0 as u32 {
         return unsafe { CallNextHookEx(null_hook(), code, wparam, lparam) };
     }
@@ -105,9 +105,11 @@ unsafe extern "system" fn escape_hook(code: i32, wparam: WPARAM, lparam: LPARAM)
         return LRESULT(1);
     }
     if bare_escape_pressed() {
-        if !ESCAPE_USER_DATA.is_null() {
-            let tx = &*ESCAPE_USER_DATA;
-            let _ = tx.send(());
+        unsafe {
+            if !ESCAPE_USER_DATA.is_null() {
+                let tx = &*ESCAPE_USER_DATA;
+                let _ = tx.send(());
+            }
         }
         return LRESULT(1);
     }

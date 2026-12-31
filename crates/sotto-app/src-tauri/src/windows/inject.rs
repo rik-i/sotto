@@ -70,7 +70,7 @@ pub fn send_shift_insert() -> bool {
     }
 }
 
-unsafe fn key_input(vk: u16, up: bool) -> INPUT {
+fn key_input(vk: u16, up: bool) -> INPUT {
     INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
