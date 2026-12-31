@@ -27,7 +27,7 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         with:
           projectPath: crates/sotto-app/src-tauri
-          args: --bundles none
+          args: --no-bundle
 
       - name: Snapshot portable release files
         if: matrix.platform == 'windows-latest'
