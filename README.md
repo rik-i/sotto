@@ -1,7 +1,11 @@
 # Sotto
 
+[Русский](README.ru.md)
+
 Desktop dictation on TinyASR: press a shortcut, speak, and the transcript is pasted into
 the focused window. Tauri 2 app for macOS, Windows, and Linux.
+
+Product overview: [docs/overview.md](docs/overview.md) · [docs/ru/overview.md](docs/ru/overview.md).
 
 ## Workspace
 
@@ -9,7 +13,7 @@ the focused window. Tauri 2 app for macOS, Windows, and Linux.
   committed transcript out), a minimal WAV reader, app data paths.
 - `crates/sotto-cli` — `sotto-dictate`, the dev entry point for the recognition seam
   (audio file + language → committed text).
-- `fixtures/` — test audio and expected transcripts (`fixtures/README.md`).
+- `fixtures/` — test audio and expected transcripts ([`fixtures/README.md`](fixtures/README.md), [RU](fixtures/README.ru.md)).
 
 ## TinyASR pin
 
@@ -50,6 +54,14 @@ cargo run -p sotto-cli -- fixtures/ru_16k.wav --lang ru
 cargo test
 ```
 
+## Docs
+
+| Topic | English | Русский |
+|-------|---------|---------|
+| Overview | [docs/overview.md](docs/overview.md) | [docs/ru/overview.md](docs/ru/overview.md) |
+| Windows / Linux build | [docs/platform-build.md](docs/platform-build.md) | [docs/ru/platform-build.md](docs/ru/platform-build.md) |
+| Manual smoke checklist | [scripts/manual-platform-check.sh](scripts/manual-platform-check.sh) | [docs/ru/manual-check.md](docs/ru/manual-check.md) |
+
 ## Roadmap
 
 Work is tracked on the **[sotto project board](https://github.com/users/rik-i/projects/1)** and as
@@ -59,7 +71,6 @@ the repo; issues carry the acceptance checklists).
 
 | Status | Tickets | GitHub |
 |--------|---------|--------|
-| **Done** | 01–11 — recognition seam, settings, tray shell, models, macOS dictation loop, shortcuts, settings UI, mic picker, sound cues | [#13–#23](https://github.com/rik-i/sotto/issues?q=is%3Aissue+label%3Aroadmap+is%3Aclosed) |
-| **Open** | 12–23 — overlay, tray menu, notifications, autostart, logs, CLI, Windows, Linux/X11, Wayland, paste pipeline, UI i18n, replacements | [#1–#12](https://github.com/rik-i/sotto/issues?q=is%3Aissue+label%3Aroadmap+is%3Aopen) |
+| **Done** | 01–23 — recognition through overlay, tray, notifications, autostart, logs, CLI, Windows, Linux/X11, Wayland, paste, i18n, replacements | [#1–#23](https://github.com/rik-i/sotto/issues?q=is%3Aissue+label%3Aroadmap) |
 
 Full product spec: `.scratch/dictation/spec.md` (local).

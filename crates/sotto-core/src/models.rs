@@ -146,9 +146,29 @@ fn report(progress: &mut impl FnMut(ModelSyncProgress), update: ModelSyncProgres
 pub fn ensure_models(
     models_dir: &Path,
     manifest: &ModelManifest,
+    on_progress: impl FnMut(ModelSyncProgress),
+) -> Result<Recognizer, ModelSyncError> {
+    ensure_models_with(models_dir, manifest, false, on_progress)
+}
+
+/// Same as [`ensure_models`], but `force_redownload` deletes matching files and fetches them again.
+pub fn ensure_models_with(
+    models_dir: &Path,
+    manifest: &ModelManifest,
+    force_redownload: bool,
     mut on_progress: impl FnMut(ModelSyncProgress),
 ) -> Result<Recognizer, ModelSyncError> {
-    if models_match_manifest(models_dir, manifest).map_err(|source| ModelSyncError::Io {
+    if force_redownload {
+        for entry in &manifest.files {
+            let path = models_dir.join(&entry.name);
+            if path.exists() {
+                fs::remove_file(&path).map_err(|source| ModelSyncError::Io {
+                    path: path.clone(),
+                    source,
+                })?;
+            }
+        }
+    } else if models_match_manifest(models_dir, manifest).map_err(|source| ModelSyncError::Io {
         path: models_dir.to_owned(),
         source,
     })? {
@@ -461,6 +481,39 @@ mod tests {
         let result = ensure_models(&models_dir, &manifest, |_| {});
         assert!(matches!(result, Err(ModelSyncError::Verify { .. })));
         assert!(fs::read_dir(&models_dir).unwrap().next().is_none());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn force_redownload_fetches_again_even_when_hashes_match() {
+        let payload = b"x";
+        let dir = temp_dir("force");
+        let models_dir = dir.join("models");
+        fs::create_dir_all(&models_dir).unwrap();
+
+        let hits = Arc::new(Mutex::new(0u32));
+        let hits_thread = Arc::clone(&hits);
+        let data = payload.to_vec();
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("bind");
+        let base = format!("http://{}/", server.server_addr());
+        let manifest = tiny_manifest(&base, payload, "not-a-real-model.bin");
+
+        std::thread::spawn(move || {
+            for request in server.incoming_requests() {
+                *hits_thread.lock().unwrap() += 1;
+                let response = tiny_http::Response::from_data(data.clone()).with_status_code(200);
+                let _ = request.respond(response);
+            }
+        });
+
+        let first = ensure_models(&models_dir, &manifest, |_| {});
+        assert!(matches!(first, Err(ModelSyncError::Load(_))));
+        assert_eq!(*hits.lock().unwrap(), 1);
+
+        let second = ensure_models_with(&models_dir, &manifest, true, |_| {});
+        assert!(matches!(second, Err(ModelSyncError::Load(_))));
+        assert_eq!(*hits.lock().unwrap(), 2);
 
         let _ = fs::remove_dir_all(dir);
     }

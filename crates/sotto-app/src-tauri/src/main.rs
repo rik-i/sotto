@@ -6,7 +6,10 @@ use sotto_app_lib::launch::LaunchOptions;
 use sotto_core::instance::{send_command, AlreadyRunning, InstanceCommand, InstanceServer};
 
 fn main() {
-    let options = LaunchOptions::parse_from_env();
+    let mut options = LaunchOptions::parse_from_env();
+    if sotto_app_lib::autostart::launched_at_login() {
+        options.autostart = true;
+    }
     let Some(socket) = sotto_core::instance::socket_path() else {
         eprintln!("sotto: unsupported platform (no app data directory)");
         process::exit(1);

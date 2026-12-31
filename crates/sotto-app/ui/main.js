@@ -45,6 +45,19 @@ async function refresh() {
     document.getElementById("btn-accessibility").hidden = false;
   }
 
+  const micRow = document.getElementById("microphone-row");
+  if (view.microphone_granted === false) {
+    micRow.hidden = false;
+    document.getElementById("microphone-label").textContent =
+      view.catalog["status.microphone"];
+    document.getElementById("microphone-value").textContent =
+      view.catalog["status.microphone.denied"];
+    document.getElementById("btn-microphone").textContent =
+      view.catalog["status.open_microphone_settings"];
+  } else {
+    micRow.hidden = true;
+  }
+
   const noticeEl = document.getElementById("notice-text");
   if (view.notice) {
     noticeEl.hidden = false;
@@ -70,6 +83,10 @@ document.getElementById("btn-retry").addEventListener("click", () => {
 
 document.getElementById("btn-accessibility").addEventListener("click", () => {
   invoke("open_accessibility_settings").catch(console.error);
+});
+
+document.getElementById("btn-microphone").addEventListener("click", () => {
+  invoke("open_microphone_settings").catch(console.error);
 });
 
 document.getElementById("btn-settings").addEventListener("click", () => {

@@ -6,13 +6,13 @@ use std::time::Duration;
 use global_hotkey::GlobalHotKeyEvent;
 use sotto_core::hotkey::{HotkeyAction, HotkeyEvent, HotkeyState, RecordingMode};
 use sotto_core::language::{Language, LanguageMode};
-use sotto_core::recognition::Recognizer;
+use sotto_core::recognition::{Recognizer, PARTIAL_MIN_INTERVAL_MS};
 use sotto_core::postprocess::postprocess;
 use sotto_core::settings::SettingsStore;
 use sotto_core::shortcut::{ModifierPress, Shortcut};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::audio_devices::{open_mic_stream, resolve_input_device};
+use crate::audio_devices::{classify_mic_error, open_mic_stream, resolve_input_device};
 use crate::hotkey_hub::{DictationActivity, HotkeyHub, HotkeyHubMsg};
 use crate::hotkeys::map_hotkey;
 use crate::platform::{
@@ -24,7 +24,7 @@ use crate::overlay::{
 };
 use crate::models_worker::RecognizerSlot;
 use crate::tray_state::LastTranscript;
-use crate::{show_status, DictationCancel, ShellState, StatusState, STATUS_WINDOW};
+use crate::{DictationCancel, ShellState, StatusState, STATUS_WINDOW};
 use crate::tray_menu::sync_tray_from_app;
 use sotto_core::strings::text;
 
@@ -94,10 +94,18 @@ fn recognition_thread(
     partial_tx: Sender<(String, Option<Language>)>,
 ) {
     let mut session = None;
+    let mut last_partial_at = std::time::Instant::now()
+        .checked_sub(Duration::from_millis(PARTIAL_MIN_INTERVAL_MS))
+        .unwrap_or_else(std::time::Instant::now);
+    let mut last_language: Option<Option<Language>> = None;
     for cmd in rx {
         match cmd {
             RtCommand::Start(mode) => {
                 session = recognizer.start(mode).ok();
+                last_partial_at = std::time::Instant::now()
+                    .checked_sub(Duration::from_millis(PARTIAL_MIN_INTERVAL_MS))
+                    .unwrap_or_else(std::time::Instant::now);
+                last_language = None;
             }
             RtCommand::Audio(chunk) => {
                 let Some(active) = session.as_mut() else { continue };
@@ -106,7 +114,14 @@ fn recognition_thread(
                         .partial
                         .or_else(|| active.partial().map(str::to_owned))
                         .unwrap_or_default();
-                    let _ = partial_tx.send((partial, update.language));
+                    let language_changed = last_language != Some(update.language);
+                    let due = last_partial_at.elapsed()
+                        >= Duration::from_millis(PARTIAL_MIN_INTERVAL_MS);
+                    if language_changed || due {
+                        last_language = Some(update.language);
+                        last_partial_at = std::time::Instant::now();
+                        let _ = partial_tx.send((partial, update.language));
+                    }
                 }
             }
             RtCommand::Stop(reply) => {
@@ -144,11 +159,11 @@ fn orchestrator(
     let _ = crate::macos::accessibility::is_trusted(true);
     let hub = app.state::<HotkeyHub>();
     let mut bindings = HotkeyBindings::new();
+    let (mod_tx, mod_rx) = mpsc::channel::<HotkeyEvent>();
+    bindings.wire_modifier_channel(mod_tx);
     if let Err(err) = bindings.apply(&app, &ptt, &toggle) {
         show_shortcut_error(&app, &err);
     }
-    let (mod_tx, mod_rx) = mpsc::channel::<HotkeyEvent>();
-    bindings.wire_modifier_channel(mod_tx);
 
     let mut fsm = HotkeyState::idle();
     let mut mic: Option<cpal::Stream> = None;
@@ -260,7 +275,7 @@ fn orchestrator(
                 .lock()
                 .expect("shell")
                 .ui_language;
-            show_error(&app, text(ui, "status.error.mic_disconnected").to_owned());
+            show_error_forced(&app, text(ui, "status.error.mic_disconnected").to_owned());
         }
 
         while let Ok(event) = mod_rx.try_recv() {
@@ -385,12 +400,11 @@ fn process_hotkey_action(
                     if overlay_supported() {
                         show_recording(app, overlay_runtime, language);
                     }
-                    show_status(app);
                     set_recording(app, mode, global_esc);
                 }
                 Err(err) => {
                     hub.set_activity(DictationActivity::Idle);
-                    show_error(app, err);
+                    show_error_forced(app, err);
                     fsm.note_idle();
                 }
             }
@@ -433,12 +447,8 @@ fn process_hotkey_action(
 }
 
 fn show_shortcut_error(app: &AppHandle, err: &str) {
-    show_status(app);
-    update_shell(app, |shell| {
-        shell.status = StatusState::Error;
-        shell.error = Some(err.to_owned());
-    });
-    emit_refresh(app);
+    crate::shell_report::enter_error(app, err.to_owned(), true);
+    sync_tray_from_app(app);
 }
 
 struct HotkeyBindings {
@@ -481,9 +491,19 @@ impl HotkeyBindings {
             match crate::linux::PortalHotkeys::start(ptt, toggle, tx) {
                 Ok(portal) => {
                     self.portal = Some(portal);
+                    clear_wayland_notice(app);
                     return Ok(());
                 }
-                Err(err) => log::warn!("Wayland portal shortcuts unavailable: {err}"),
+                Err(err) => {
+                    log::warn!("Wayland portal shortcuts unavailable: {err}");
+                    set_wayland_notice(app);
+                    let ui = app
+                        .state::<Mutex<ShellState>>()
+                        .lock()
+                        .expect("shell")
+                        .ui_language;
+                    return Err(text(ui, "status.error.shortcut_not_registered").to_owned());
+                }
             }
         }
         let ptt_combo = match ptt {
@@ -511,10 +531,22 @@ impl HotkeyBindings {
         let toggle = toggle.clone();
         let ids = crate::hotkey_main::run_on_main(app, move || {
             crate::hotkey_main::apply_combos(ptt_combo.as_ref(), &toggle)
-        })??;
-        self.ptt_id = ids.0;
-        self.toggle_id = ids.1;
-        Ok(())
+        })?;
+        match ids {
+            Ok(ids) => {
+                self.ptt_id = ids.0;
+                self.toggle_id = ids.1;
+                Ok(())
+            }
+            Err(_) => {
+                let ui = app
+                    .state::<Mutex<ShellState>>()
+                    .lock()
+                    .expect("shell")
+                    .ui_language;
+                Err(text(ui, "status.error.shortcut_not_registered").to_owned())
+            }
+        }
     }
 
     fn unregister_all(&mut self, app: &AppHandle) {
@@ -550,20 +582,8 @@ fn finish_paste(
         .webview_windows()
         .values()
         .any(|w| w.label() != STATUS_WINDOW && w.is_focused().unwrap_or(false));
-    let result = paste_transcript(&committed, &settings, settings_focused);
-    let ui = app
-        .state::<Mutex<ShellState>>()
-        .lock()
-        .expect("shell")
-        .ui_language;
-    let error = crate::paste_messages::paste_error_message(&result, ui);
-    update_shell(app, |shell| {
-        shell.status = StatusState::Idle;
-        shell.recording_mode = None;
-        shell.partial.clear();
-        shell.error = error;
-    });
-    emit_refresh(app);
+    let result = paste_transcript(&committed, settings_focused);
+    crate::paste_messages::report_paste_result(app, &result);
     fsm.note_idle();
     hub.set_activity(DictationActivity::Idle);
     hide_after_delay(app.clone(), overlay_runtime);
@@ -577,7 +597,12 @@ fn open_mic(
     let settings = SettingsStore::for_app()
         .map(|s| s.load())
         .unwrap_or_default();
-    let device = resolve_input_device(&settings)?;
+    let ui = settings.ui_language;
+    #[cfg(target_os = "macos")]
+    if crate::macos::microphone::is_denied() {
+        return Err(text(ui, "status.error.mic_denied").to_owned());
+    }
+    let device = resolve_input_device(&settings).map_err(|err| classify_mic_error(&err, ui))?;
     open_mic_stream(
         device,
         move |chunk| {
@@ -588,6 +613,7 @@ fn open_mic(
             let _ = mic_err_tx.send(());
         },
     )
+    .map_err(|err| classify_mic_error(&err, ui))
 }
 
 fn discard_recording(
@@ -636,9 +662,27 @@ fn set_phase(app: &AppHandle, status: StatusState) {
     emit_refresh(app);
 }
 
-fn show_error(app: &AppHandle, message: String) {
-    crate::shell_report::enter_error(app, message, false);
+fn show_error_forced(app: &AppHandle, message: String) {
+    crate::shell_report::enter_error(app, message, true);
     sync_tray_from_app(app);
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn set_wayland_notice(app: &AppHandle) {
+    update_shell(app, |shell| {
+        shell.notice = Some(text(shell.ui_language, "status.wayland.hotkeys").to_owned());
+    });
+    emit_refresh(app);
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn clear_wayland_notice(app: &AppHandle) {
+    update_shell(app, |shell| {
+        if shell.notice.as_deref() == Some(text(shell.ui_language, "status.wayland.hotkeys")) {
+            shell.notice = None;
+        }
+    });
+    emit_refresh(app);
 }
 
 fn update_shell(app: &AppHandle, update: impl FnOnce(&mut ShellState)) {

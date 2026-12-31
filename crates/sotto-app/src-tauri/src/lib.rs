@@ -16,7 +16,7 @@ use sotto_core::paths;
 use sotto_core::settings::{Settings, SettingsStore, UiLanguage};
 use sotto_core::strings::{self, text};
 
-mod autostart;
+pub mod autostart;
 pub mod launch;
 mod logging;
 mod models_worker;
@@ -122,6 +122,7 @@ struct StatusView {
     show_retry: bool,
     status_closable: bool,
     accessibility_granted: Option<bool>,
+    microphone_granted: Option<bool>,
 }
 
 fn status_state_key(status: StatusState, recording_mode: Option<RecordingMode>) -> &'static str {
@@ -166,6 +167,10 @@ fn build_status_view(state: &ShellState) -> StatusView {
         accessibility_granted: Some(crate::macos::accessibility::is_trusted(false)),
         #[cfg(not(target_os = "macos"))]
         accessibility_granted: None,
+        #[cfg(target_os = "macos")]
+        microphone_granted: crate::macos::microphone::is_granted(),
+        #[cfg(not(target_os = "macos"))]
+        microphone_granted: None,
     }
 }
 
@@ -312,6 +317,18 @@ fn open_accessibility_settings(app: AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn open_microphone_settings(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url(
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+            None::<&str>,
+        )
+        .map_err(|e| e.to_string())
+}
+
 fn dispatch_instance_command(app: &AppHandle, command: InstanceCommand) {
     match command {
         InstanceCommand::ShowStatus => show_status(app),
@@ -379,7 +396,9 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
             quit_app,
             logging::open_logs_folder,
             #[cfg(target_os = "macos")]
-            open_accessibility_settings
+            open_accessibility_settings,
+            #[cfg(target_os = "macos")]
+            open_microphone_settings
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
@@ -409,13 +428,6 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
                 let _ = window.set_always_on_top(true);
                 let _ = window.set_focusable(false);
                 let _ = window.set_visible_on_all_workspaces(true);
-            }
-
-            #[cfg(all(unix, not(target_os = "macos")))]
-            if let Some(key) = platform::wayland_hotkey_notice() {
-                let notice = text(settings.ui_language, key).to_owned();
-                let shell_state = app.state::<Mutex<ShellState>>();
-                shell_state.lock().expect("shell").notice = Some(notice);
             }
 
             let _ = hotkey_main::init();

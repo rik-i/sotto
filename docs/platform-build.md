@@ -1,5 +1,7 @@
 # Building Sotto on Windows and Linux
 
+[Русский](ru/platform-build.md)
+
 macOS is the primary dev target; release builds for other desktops use the same workspace.
 
 ## Windows
@@ -34,8 +36,8 @@ Same build as X11. Runtime behavior differs:
 - Overlay is disabled (tray carries state).
 - Global Esc is not captured; cancel via tray, settings (focused), or `sotto --cancel`.
 - Paste tries `wtype`, then `ydotool`, then `wl-copy`/`wl-paste` + `wtype` Ctrl+V.
-- On Wayland the app tries **xdg-desktop-portal GlobalShortcuts** (`ashpd`) first; on success, PTT/toggle come from the portal consent UI. If the portal is unavailable, registration falls back to `global-hotkey` and the status notice points at `sotto --toggle` / `sotto --cancel` desktop bindings.
+- On Wayland the app tries **xdg-desktop-portal GlobalShortcuts** (`ashpd`) first; on success, PTT/toggle come from the portal consent UI. If the portal is unavailable, the status notice points at `sotto --toggle` / `sotto --cancel` desktop bindings.
 
 ## Manual verification
 
-See [scripts/manual-platform-check.sh](/Users/roman/Documents/rik/src/sotto/scripts/manual-platform-check.sh) — same checklist as macOS manual dictation checks, adapted per platform.
+See [scripts/manual-platform-check.sh](../scripts/manual-platform-check.sh) (or [docs/ru/manual-check.md](ru/manual-check.md)) — same checklist as macOS manual dictation checks, adapted per platform.

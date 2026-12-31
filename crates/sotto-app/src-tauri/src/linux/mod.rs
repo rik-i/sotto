@@ -24,22 +24,13 @@ pub fn global_escape_active(capture: &Option<EscapeCapture>) -> bool {
 }
 
 pub fn paste_transcript(
-    raw_text: &str,
-    settings: &sotto_core::settings::Settings,
+    committed: &str,
     settings_window_focused: bool,
 ) -> crate::paste_types::PasteResult {
     if session::is_wayland() {
-        wayland_paste::paste_transcript(raw_text, settings, settings_window_focused)
+        wayland_paste::paste_transcript(committed, settings_window_focused)
     } else {
-        x11_paste::paste_transcript(raw_text, settings, settings_window_focused)
-    }
-}
-
-pub fn wayland_hotkey_notice() -> Option<&'static str> {
-    if session::is_wayland() {
-        Some("status.wayland.hotkeys")
-    } else {
-        None
+        x11_paste::paste_transcript(committed, settings_window_focused)
     }
 }
 

@@ -14,12 +14,14 @@ pub struct RecognizerSlot(pub Mutex<Option<Arc<Recognizer>>>);
 
 pub struct ModelBootstrap {
     pub inflight: AtomicBool,
+    pub force_redownload: AtomicBool,
 }
 
 impl ModelBootstrap {
     pub fn new() -> ModelBootstrap {
         ModelBootstrap {
             inflight: AtomicBool::new(false),
+            force_redownload: AtomicBool::new(false),
         }
     }
 }
@@ -29,6 +31,9 @@ pub fn spawn_model_bootstrap(app: &AppHandle) {
 }
 
 pub fn retry_model_sync(app: AppHandle) {
+    app.state::<ModelBootstrap>()
+        .force_redownload
+        .store(true, Ordering::SeqCst);
     start_model_sync(app);
 }
 
@@ -77,7 +82,11 @@ fn run_sync(app: &AppHandle) -> Result<Recognizer, ModelSyncError> {
         });
     }
 
-    models::ensure_models(&models_dir, &manifest, |progress| {
+    let force = app
+        .state::<ModelBootstrap>()
+        .force_redownload
+        .swap(false, Ordering::SeqCst);
+    models::ensure_models_with(&models_dir, &manifest, force, |progress| {
         let progress_app = app.clone();
         let runner = app.clone();
         let _ = runner.run_on_main_thread(move || {
@@ -103,7 +112,12 @@ fn finish_sync(app: &AppHandle, result: Result<Recognizer, ModelSyncError>) {
             run_cold_start_commands(app);
         }
         Err(err) => {
-            shell_report::enter_error(app, err.to_string(), true);
+            let ui = app
+                .state::<Mutex<ShellState>>()
+                .lock()
+                .expect("shell")
+                .ui_language;
+            shell_report::enter_error(app, model_error_message(&err, ui), true);
             set_shell(app, |shell| {
                 shell.show_retry = true;
                 shell.partial.clear();
@@ -137,6 +151,16 @@ fn apply_progress(app: &AppHandle, progress: &ModelSyncProgress) {
         };
     });
     emit_refresh(app);
+}
+
+fn model_error_message(err: &ModelSyncError, ui: sotto_core::settings::UiLanguage) -> String {
+    let key = match err {
+        ModelSyncError::Download { .. } => "status.error.model_download",
+        ModelSyncError::Verify { .. } => "status.error.model_verify",
+        ModelSyncError::Load(_) => "status.error.model_load",
+        ModelSyncError::Io { .. } | ModelSyncError::Manifest(_) => "status.error.model_io",
+    };
+    sotto_core::strings::text(ui, key).to_owned()
 }
 
 fn format_bytes(n: u64) -> String {

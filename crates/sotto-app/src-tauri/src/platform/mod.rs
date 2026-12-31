@@ -1,5 +1,3 @@
-pub use crate::paste_types::PasteResult;
-
 #[cfg(target_os = "macos")]
 pub use crate::macos::{
     paste::paste_transcript,
@@ -17,7 +15,7 @@ pub use crate::windows::{
 #[cfg(all(unix, not(target_os = "macos")))]
 pub use crate::linux::{
     paste_transcript, play_record_start_if_enabled, play_record_stop_if_enabled, EscapeCapture,
-    ModifierPttMonitor, wayland_hotkey_notice,
+    ModifierPttMonitor,
 };
 
 #[cfg(target_os = "macos")]

@@ -62,6 +62,35 @@ pub const EN: &[(&str, &str)] = &[
         "status.error.mic_disconnected",
         "The microphone stopped during recording.",
     ),
+    (
+        "status.error.mic_denied",
+        "Microphone access is denied. Open System Settings to grant it.",
+    ),
+    ("status.error.mic_missing", "No microphone is available."),
+    (
+        "status.error.mic_unavailable",
+        "The microphone could not be opened.",
+    ),
+    ("status.microphone", "Microphone"),
+    (
+        "status.microphone.denied",
+        "Not granted — recording needs it",
+    ),
+    ("status.open_microphone_settings", "Open Microphone Settings"),
+    (
+        "status.error.model_download",
+        "Model download failed.",
+    ),
+    (
+        "status.error.model_verify",
+        "Model verification failed.",
+    ),
+    ("status.error.model_load", "The recognizer failed to load."),
+    ("status.error.model_io", "Could not read or write model files."),
+    (
+        "status.error.shortcut_not_registered",
+        "A shortcut could not be registered.",
+    ),
     ("settings.title", "Sotto Settings"),
     ("settings.language", "Recognition language"),
     ("settings.ui_language", "Interface language"),
@@ -171,6 +200,35 @@ pub const RU: &[(&str, &str)] = &[
     (
         "status.error.mic_disconnected",
         "Микрофон отключился во время записи.",
+    ),
+    (
+        "status.error.mic_denied",
+        "Нет доступа к микрофону. Выдайте его в «Системных настройках».",
+    ),
+    ("status.error.mic_missing", "Микрофон не найден."),
+    (
+        "status.error.mic_unavailable",
+        "Не удалось открыть микрофон.",
+    ),
+    ("status.microphone", "Микрофон"),
+    (
+        "status.microphone.denied",
+        "Нет доступа — нужен для записи",
+    ),
+    ("status.open_microphone_settings", "Открыть настройки микрофона"),
+    (
+        "status.error.model_download",
+        "Не удалось скачать модели.",
+    ),
+    (
+        "status.error.model_verify",
+        "Проверка моделей не прошла.",
+    ),
+    ("status.error.model_load", "Не удалось загрузить распознаватель."),
+    ("status.error.model_io", "Не удалось прочитать или записать файлы моделей."),
+    (
+        "status.error.shortcut_not_registered",
+        "Не удалось зарегистрировать шорткат.",
     ),
     ("settings.title", "Настройки Sotto"),
     ("settings.language", "Язык распознавания"),

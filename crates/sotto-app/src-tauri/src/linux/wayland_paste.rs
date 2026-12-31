@@ -5,18 +5,11 @@ use std::time::Duration;
 use arboard::Clipboard;
 use sotto_core::linux_tools::{run_write_stdin, WaylandPasteTool};
 use sotto_core::paste::{decide_paste, restore_after_settle, PasteDecision, PASTE_SETTLE_MS};
-use sotto_core::postprocess::postprocess;
-use sotto_core::settings::Settings;
 
 use crate::paste_types::PasteResult;
 
-pub fn paste_transcript(
-    raw_text: &str,
-    settings: &Settings,
-    settings_window_focused: bool,
-) -> PasteResult {
-    let text = postprocess(raw_text, settings);
-    match decide_paste(&text, settings_window_focused) {
+pub fn paste_transcript(committed: &str, settings_window_focused: bool) -> PasteResult {
+    match decide_paste(committed, settings_window_focused) {
         PasteDecision::SkipEmpty => PasteResult::Nothing,
         PasteDecision::SkipAppFocused { transcript } => {
             if Clipboard::new().and_then(|mut c| c.set_text(transcript)).is_ok() {

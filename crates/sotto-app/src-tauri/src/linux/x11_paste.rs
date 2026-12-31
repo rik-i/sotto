@@ -3,28 +3,20 @@ use std::time::Duration;
 
 use sotto_core::linux_tools::X11ClipboardTool;
 use sotto_core::paste::{decide_paste, restore_after_settle, PasteDecision, PASTE_SETTLE_MS};
-use sotto_core::postprocess::postprocess;
-use sotto_core::settings::Settings;
 
 use super::x11_inject::send_shift_insert;
 use crate::clipboard_snap;
 use crate::paste_types::PasteResult;
 
-pub fn paste_transcript(
-    raw_text: &str,
-    settings: &Settings,
-    settings_window_focused: bool,
-) -> PasteResult {
+pub fn paste_transcript(committed: &str, settings_window_focused: bool) -> PasteResult {
     let Some(_tool) = X11ClipboardTool::detect() else {
-        let text = postprocess(raw_text, settings);
-        if text.is_empty() {
+        if committed.is_empty() {
             return PasteResult::Nothing;
         }
-        let _ = clipboard_snap::set_text(&text);
+        let _ = clipboard_snap::set_text(committed);
         return PasteResult::Blocked(crate::paste_types::PasteBlockedReason::LinuxNoClipboardTool);
     };
-    let text = postprocess(raw_text, settings);
-    match decide_paste(&text, settings_window_focused) {
+    match decide_paste(committed, settings_window_focused) {
         PasteDecision::SkipEmpty => PasteResult::Nothing,
         PasteDecision::SkipAppFocused { transcript } => {
             if clipboard_snap::set_text(&transcript) {

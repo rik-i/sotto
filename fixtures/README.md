@@ -1,5 +1,7 @@
 # Audio fixtures
 
+[Русский](README.ru.md)
+
 Test audio for the recognition seam. All speech files are mono 16-bit PCM WAV at 16 kHz, 44.1 kHz, and 48 kHz, produced from one source recording per language so the resampling tests compare the same speech. Expected transcripts and normalized forms are in `expected.json`.
 
 | Language | Text | Source | Author / license |

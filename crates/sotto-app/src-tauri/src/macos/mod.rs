@@ -2,6 +2,8 @@ pub mod accessibility;
 pub mod clipboard;
 pub mod focused_screen;
 pub mod escape;
+pub mod login_item;
+pub mod microphone;
 pub mod modifier_ptt;
 pub mod paste;
 pub mod sound;

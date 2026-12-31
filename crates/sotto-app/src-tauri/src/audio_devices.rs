@@ -70,10 +70,26 @@ pub fn resolve_input_device(settings: &Settings) -> Result<cpal::Device, String>
         }
         return host
             .default_input_device()
-            .ok_or_else(|| format!("input device {id} not found"));
+            .ok_or_else(|| "no microphone".to_string());
     }
     host.default_input_device()
         .ok_or_else(|| "no microphone".to_string())
+}
+
+pub fn classify_mic_error(err: &str, ui: sotto_core::settings::UiLanguage) -> String {
+    let lower = err.to_ascii_lowercase();
+    let key = if lower.contains("permission")
+        || lower.contains("denied")
+        || lower.contains("not authorized")
+        || lower.contains("access")
+    {
+        "status.error.mic_denied"
+    } else if lower.contains("no microphone") || lower.contains("not found") {
+        "status.error.mic_missing"
+    } else {
+        "status.error.mic_unavailable"
+    };
+    sotto_core::strings::text(ui, key).to_owned()
 }
 
 pub fn device_fallback_note(

@@ -120,8 +120,14 @@ pub(crate) fn finish_shortcut_capture(
         ));
     }
 
-    if let Err(err) = probe_combo_registration(&app, &parsed) {
-        return Err(capture_fail(&app, &shell, hub.inner(), &err));
+    if probe_combo_registration(&app, &parsed).is_err() {
+        let ui = shell.lock().expect("shell").ui_language;
+        return Err(capture_fail(
+            &app,
+            &shell,
+            hub.inner(),
+            text_owned(ui, "status.error.shortcut_not_registered"),
+        ));
     }
 
     match role {

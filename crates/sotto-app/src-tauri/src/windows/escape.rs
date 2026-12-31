@@ -1,13 +1,14 @@
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::mpsc;
-use std::sync::atomic::{AtomicPtr, Ordering};
 use std::thread::{self, JoinHandle};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION,
-    HHOOK, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
+    CallNextHookEx, DispatchMessageW, PeekMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
+    HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_UP, MSG, PM_REMOVE, WH_KEYBOARD_LL, WM_KEYDOWN,
+    WM_SYSKEYDOWN,
 };
 
 pub struct EscapeCapture {
@@ -22,9 +23,11 @@ impl EscapeCapture {
         let hook_store = AtomicPtr::new(std::ptr::null_mut());
         let thread_hook = hook_store.clone();
         let thread_cancel = cancel_tx.clone();
+        let held_at_start = escape_down();
         let handle = thread::Builder::new()
             .name("sotto-win-esc".into())
             .spawn(move || {
+                ESCAPE_HELD.store(held_at_start, Ordering::SeqCst);
                 let cancel_ptr = Box::into_raw(Box::new(thread_cancel));
                 let hook = unsafe {
                     SetWindowsHookExW(
@@ -40,12 +43,13 @@ impl EscapeCapture {
                     ESCAPE_USER_DATA = cancel_ptr;
                     let mut msg = MSG::default();
                     loop {
-                        if stop_rx.recv_timeout(std::time::Duration::from_millis(50)).is_ok() {
+                        if stop_rx.try_recv().is_ok() {
                             break;
                         }
-                        while GetMessageW(&mut msg, HWND(0), 0, 0).as_bool() {
+                        while PeekMessageW(&mut msg, HWND(0), 0, 0, PM_REMOVE).as_bool() {
                             DispatchMessageW(&msg);
                         }
+                        thread::sleep(std::time::Duration::from_millis(10));
                     }
                     let _ = UnhookWindowsHookEx(hook);
                     let _ = Box::from_raw(cancel_ptr);
@@ -71,14 +75,31 @@ impl Drop for EscapeCapture {
 }
 
 static mut ESCAPE_USER_DATA: *mut mpsc::Sender<()> = std::ptr::null_mut();
+static ESCAPE_HELD: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn escape_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code as u32 != HC_ACTION {
         return CallNextHookEx(HHOOK(0), code, wparam, lparam);
     }
     let kbd = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+    if kbd.vkCode != VK_ESCAPE.0 as u32 {
+        return CallNextHookEx(HHOOK(0), code, wparam, lparam);
+    }
+    let key_up = (kbd.flags.0 & LLKHF_UP.0) != 0
+        || wparam.0 == windows::Win32::UI::WindowsAndMessaging::WM_KEYUP as usize
+        || wparam.0 == windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYUP as usize;
+    if key_up {
+        ESCAPE_HELD.store(false, Ordering::SeqCst);
+        return CallNextHookEx(HHOOK(0), code, wparam, lparam);
+    }
     let keydown = wparam.0 == WM_KEYDOWN as usize || wparam.0 == WM_SYSKEYDOWN as usize;
-    if keydown && kbd.vkCode == VK_ESCAPE.0 as u32 && bare_escape_pressed() {
+    if !keydown {
+        return CallNextHookEx(HHOOK(0), code, wparam, lparam);
+    }
+    if ESCAPE_HELD.swap(true, Ordering::SeqCst) {
+        return LRESULT(1);
+    }
+    if bare_escape_pressed() {
         if !ESCAPE_USER_DATA.is_null() {
             let tx = &*ESCAPE_USER_DATA;
             let _ = tx.send(());
@@ -86,6 +107,10 @@ unsafe extern "system" fn escape_hook(code: i32, wparam: WPARAM, lparam: LPARAM)
         return LRESULT(1);
     }
     CallNextHookEx(HHOOK(0), code, wparam, lparam)
+}
+
+fn escape_down() -> bool {
+    unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000 != 0 }
 }
 
 fn bare_escape_pressed() -> bool {
