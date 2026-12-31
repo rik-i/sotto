@@ -32,7 +32,6 @@ function applyCatalogLabels(c) {
   document.getElementById("label-overlay-enabled").textContent = c["settings.overlay_enabled"];
   document.getElementById("label-autostart").textContent = c["settings.autostart"];
   document.getElementById("label-logs").textContent = c["settings.logs"];
-  document.getElementById("label-version").textContent = c["settings.version"];
   document.getElementById("btn-open-logs").textContent = c["settings.open_logs"];
   document.getElementById("label-reset").textContent = c["settings.reset"];
   document.getElementById("btn-reset").textContent = c["settings.reset.button"];
@@ -522,7 +521,7 @@ document.getElementById("btn-reset").addEventListener("click", async () => {
 async function loadVersion() {
   const el = document.getElementById("app-version");
   if (!el) return;
-  el.textContent = await invoke("app_version");
+  el.textContent = `v${await invoke("app_version")}`;
 }
 
 showTab(activeTab);

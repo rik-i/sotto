@@ -246,30 +246,30 @@ body {
 
 .actions {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 0.5rem;
   padding-top: 0.15rem;
 }
 
 .app-version {
-  display: inline-flex;
+  display: flex;
   align-items: baseline;
   gap: 0.35rem;
   margin-right: auto;
-  font-size: 0.76rem;
+  padding-bottom: 0.15rem;
+  font-size: 0.74rem;
   color: var(--muted);
   white-space: nowrap;
 }
 
 .app-version code {
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-variant-numeric: tabular-nums;
 }
 
 .actions button {
   flex: 0 1 auto;
   min-width: 9rem;
-  margin-left: auto;
 }
 
 button {
@@ -327,6 +327,7 @@ button:disabled {
 
 .panel.settings {
   position: relative;
+  padding-bottom: 0.5rem;
 }
 
 .tabs {

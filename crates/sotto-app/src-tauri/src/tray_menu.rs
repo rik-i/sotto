@@ -171,18 +171,20 @@ fn build_menu_for(
         None::<&str>,
     )?;
     let quick_sep = PredefinedMenuItem::separator(app)?;
+    let settings_sep = PredefinedMenuItem::separator(app)?;
     let settings_menu = Submenu::with_id_and_items(
         app,
         "settings",
         text(ui, "tray.settings"),
         true,
         &[
+            &open_settings,
+            &settings_sep,
             &quick_overlay,
             &quick_sound,
             &quick_autostart,
             &quick_sep,
             &ui_language,
-            &open_settings,
             &open_logs,
         ],
     )?;

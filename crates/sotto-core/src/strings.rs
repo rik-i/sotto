@@ -160,7 +160,6 @@ pub const EN: &[(&str, &str)] = &[
     ("settings.autostart", "Start Sotto at login"),
     ("settings.logs", "Logs"),
     ("settings.open_logs", "Open folder"),
-    ("settings.version", "Version"),
     ("settings.test_dictation.title", "Test dictation"),
     (
         "settings.test_dictation.hint",
@@ -354,7 +353,6 @@ pub const RU: &[(&str, &str)] = &[
     ("settings.autostart", "Запускать Sotto при входе в систему"),
     ("settings.logs", "Логи"),
     ("settings.open_logs", "Открыть папку"),
-    ("settings.version", "Версия"),
     ("settings.test_dictation.title", "Проверка диктовки"),
     (
         "settings.test_dictation.hint",
