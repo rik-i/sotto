@@ -56,9 +56,13 @@ jobs:
         shell: pwsh
         run: |
           $ver = '${{ steps.build-tauri.outputs.appVersion }}'
-          $exe = Join-Path $env:GITHUB_WORKSPACE 'crates/sotto-app/src-tauri/target/release/sotto.exe'
-          $zip = Join-Path $env:GITHUB_WORKSPACE "Sotto_${ver}_x64-portable.zip"
-          & (Join-Path $env:GITHUB_WORKSPACE 'scripts/package-windows-portable.ps1') -Binary $exe -Destination $zip
+          $root = $env:GITHUB_WORKSPACE
+          $releaseDir = Join-Path $root 'target/release'
+          if (-not (Test-Path (Join-Path $releaseDir 'sotto.exe'))) {
+            $releaseDir = Join-Path $root 'crates/sotto-app/src-tauri/target/release'
+          }
+          $zip = Join-Path $root "Sotto_${ver}_x64-portable.zip"
+          & (Join-Path $root 'scripts/package-windows-portable.ps1') -ReleaseDir $releaseDir -Destination $zip
 
       - name: Upload Windows portable zip
         if: matrix.platform == 'windows-latest'
