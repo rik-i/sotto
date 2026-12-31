@@ -495,7 +495,14 @@ impl HotkeyBindings {
                     .ok_or_else(|| "modifier channel missing".to_string())?;
                 self.modifier_ptt = Some(
                     ModifierPttMonitor::start(*press, tx)
-                        .ok_or_else(|| "modifier push-to-talk unavailable".to_string())?,
+                        .ok_or_else(|| {
+                            let ui = app
+                                .state::<Mutex<ShellState>>()
+                                .lock()
+                                .expect("shell")
+                                .ui_language;
+                            text(ui, "status.error.modifier_ptt_unavailable").to_owned()
+                        })?,
                 );
                 None
             }

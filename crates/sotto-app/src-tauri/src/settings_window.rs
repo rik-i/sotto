@@ -149,7 +149,7 @@ fn build_editor(shell: &ShellState, settings: &Settings, message: Option<String>
                 is_default: d.is_default,
             })
             .collect(),
-        input_device_note: device_fallback_note(settings),
+        input_device_note: device_fallback_note(settings, shell.ui_language),
         message,
     }
 }

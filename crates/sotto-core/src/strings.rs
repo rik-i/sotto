@@ -75,6 +75,26 @@ pub const EN: &[(&str, &str)] = &[
     ("settings.remove_replacement", "Remove"),
     ("settings.input_device", "Microphone"),
     ("settings.input_device.default", "System default"),
+    (
+        "settings.input_device.fallback",
+        "The selected microphone is unavailable; using the system default.",
+    ),
+    (
+        "settings.shortcut.equals_other",
+        "This shortcut is the same as the other one.",
+    ),
+    (
+        "settings.shortcut.invalid",
+        "That key combination cannot be used as a shortcut.",
+    ),
+    (
+        "settings.shortcut.capture_inactive",
+        "Shortcut capture is not active.",
+    ),
+    (
+        "status.error.modifier_ptt_unavailable",
+        "Modifier-only push-to-talk is not available.",
+    ),
     ("settings.shortcut.ptt", "Push-to-talk shortcut"),
     ("settings.shortcut.toggle", "Toggle shortcut"),
     ("settings.shortcut.capture", "Press a key combination…"),
@@ -165,6 +185,26 @@ pub const RU: &[(&str, &str)] = &[
     ("settings.remove_replacement", "Удалить"),
     ("settings.input_device", "Микрофон"),
     ("settings.input_device.default", "Системный по умолчанию"),
+    (
+        "settings.input_device.fallback",
+        "Выбранный микрофон недоступен; используется системный по умолчанию.",
+    ),
+    (
+        "settings.shortcut.equals_other",
+        "Этот шорткат совпадает со вторым.",
+    ),
+    (
+        "settings.shortcut.invalid",
+        "Это сочетание нельзя назначить шорткатом.",
+    ),
+    (
+        "settings.shortcut.capture_inactive",
+        "Захват шортката не активен.",
+    ),
+    (
+        "status.error.modifier_ptt_unavailable",
+        "Удержание одной клавиши-модификатора недоступно.",
+    ),
     ("settings.shortcut.ptt", "Удержание (shortcut)"),
     ("settings.shortcut.toggle", "Переключатель (shortcut)"),
     ("settings.shortcut.capture", "Нажмите сочетание клавиш…"),

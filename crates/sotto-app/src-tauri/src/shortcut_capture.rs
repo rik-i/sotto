@@ -80,11 +80,12 @@ pub(crate) fn finish_shortcut_capture(
     let expected = *capture.0.lock().expect("capture");
     let role = ShortcutRole::from(role);
     if expected != Some(role) {
+        let ui = shell.lock().expect("shell").ui_language;
         return Err(capture_fail(
             &app,
             &shell,
             hub.inner(),
-            "capture not active for this shortcut",
+            text_owned(ui, "settings.shortcut.capture_inactive"),
         ));
     }
     *capture.0.lock().expect("capture") = None;
@@ -95,8 +96,14 @@ pub(crate) fn finish_shortcut_capture(
 
     let parsed = match Shortcut::parse_for(&shortcut, role) {
         Ok(s) => s,
-        Err(err) => {
-            return Err(capture_fail(&app, &shell, hub.inner(), &err.to_string()));
+        Err(_) => {
+            let ui = shell.lock().expect("shell").ui_language;
+            return Err(capture_fail(
+                &app,
+                &shell,
+                hub.inner(),
+                text_owned(ui, "settings.shortcut.invalid"),
+            ));
         }
     };
     let other = match role {
@@ -104,11 +111,12 @@ pub(crate) fn finish_shortcut_capture(
         ShortcutRole::Toggle => &settings.push_to_talk_shortcut,
     };
     if &parsed == other {
+        let ui = shell.lock().expect("shell").ui_language;
         return Err(capture_fail(
             &app,
             &shell,
             hub.inner(),
-            "shortcut equals the other shortcut",
+            text_owned(ui, "settings.shortcut.equals_other"),
         ));
     }
 
@@ -138,13 +146,18 @@ pub(crate) fn finish_shortcut_capture(
     Ok(())
 }
 
+fn text_owned(ui: sotto_core::settings::UiLanguage, key: &str) -> String {
+    sotto_core::strings::text(ui, key).to_owned()
+}
+
 fn capture_fail(
     app: &AppHandle,
     _shell: &State<'_, Mutex<ShellState>>,
     hub: &HotkeyHub,
-    message: &str,
+    message: impl AsRef<str>,
 ) -> String {
     hub.resume_after_capture();
-    crate::shell_report::enter_error(app, message.to_owned(), true);
-    message.to_owned()
+    let message = message.as_ref().to_owned();
+    crate::shell_report::enter_error(app, message.clone(), true);
+    message
 }

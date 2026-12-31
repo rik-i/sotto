@@ -76,7 +76,10 @@ pub fn resolve_input_device(settings: &Settings) -> Result<cpal::Device, String>
         .ok_or_else(|| "no microphone".to_string())
 }
 
-pub fn device_fallback_note(settings: &Settings) -> Option<String> {
+pub fn device_fallback_note(
+    settings: &Settings,
+    ui: sotto_core::settings::UiLanguage,
+) -> Option<String> {
     let id = settings.input_device.as_ref()?;
     let host = cpal::default_host();
     let found = host.input_devices().ok()?.any(|d| {
@@ -87,7 +90,7 @@ pub fn device_fallback_note(settings: &Settings) -> Option<String> {
     if found {
         None
     } else {
-        Some(format!("device {id} is unavailable; using the system default"))
+        Some(sotto_core::strings::text(ui, "settings.input_device.fallback").to_owned())
     }
 }
 
