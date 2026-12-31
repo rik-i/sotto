@@ -33,14 +33,36 @@ jobs:
             patchelf \
             libasound2-dev
 
-      - uses: tauri-apps/tauri-action@v0
+      - id: build-tauri
+        uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: crates/sotto-app/src-tauri
           tagName: ${{ github.ref_name }}
           releaseName: "Sotto ${{ github.ref_name }}"
-          releaseBody: "See the assets below to download and install this version."
+          releaseBody: |
+            See the assets below to download and install this version.
+
+            **Windows**
+            - `*-setup.exe` / `*.msi` — installer (recommended)
+            - `*_x64-portable.zip` — unzip and run `Sotto.exe` (no admin; needs WebView2)
           releaseDraft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}
+
+      - name: Package Windows portable zip
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ver = '${{ steps.build-tauri.outputs.appVersion }}'
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'crates/sotto-app/src-tauri/target/release/sotto.exe'
+          $zip = Join-Path $env:GITHUB_WORKSPACE "Sotto_${ver}_x64-portable.zip"
+          & (Join-Path $env:GITHUB_WORKSPACE 'scripts/package-windows-portable.ps1') -Binary $exe -Destination $zip
+
+      - name: Upload Windows portable zip
+        if: matrix.platform == 'windows-latest'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ github.ref_name }}" Sotto_*_x64-portable.zip --repo "${{ github.repository }}" --clobber
