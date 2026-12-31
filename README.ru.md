@@ -2,15 +2,21 @@
 
 [English](README.md)
 
-Локальная диктовка на TinyASR: жмёшь шорткат, говоришь — текст вставляется в окно, которое было в фокусе. Десктопное приложение на Tauri 2 для macOS, Windows и Linux.
+Локальная диктовка на TinyASR: жмёшь шорткат, говоришь — текст вставляется в окно, которое было в фокусе. Трей-приложение на Tauri 2 для macOS, Windows и Linux; распознавание идёт на устройстве после первой загрузки моделей.
 
-Живёт в трее. Два глобальных шортката: удержание (push-to-talk) и переключатель (toggle). Пока идёт запись — маленький оверлей со спектром и частичным текстом. Распознавание офлайн после первой загрузки моделей. Языки распознавания: русский, английский, украинский или авто (en/ru/uk). Интерфейс приложения: английский или русский.
+- Два глобальных шортката: **удержание** (push-to-talk — держишь, пока говоришь) и **переключатель** (toggle — нажал, чтобы начать, нажал ещё раз, чтобы остановить); **Esc** отменяет запись.
+- Оверлей записи: маленькая click-through «таблетка» внизу экрана — точка состояния, полоски FFT-спектра, последние слова частичного текста, бейдж языка.
+- Окно настроек с вкладками: **Общие** (языки, пробел в конце, звуки, оверлей, автозапуск), **Диктовка** (микрофон с индикатором уровня и проверка диктовки), **Клавиши**, **Замены**.
+- Меню в трее: статус, настройки, подменю языка распознавания, начать/остановить диктовку, отмена записи, вставить последний текст, выход.
+- Буфер обмена с восстановлением после вставки, звуковые сигналы, уведомления, автозапуск, логи, CLI для одного экземпляра (`--toggle`, `--cancel`, `--paste-last`, `--autostart`).
+- Языки распознавания: русский, английский, украинский или авто; язык интерфейса: английский или русский.
 
 Подробнее о поведении и ограничениях по платформам: [docs/ru/overview.md](docs/ru/overview.md). Сборка Windows/Linux: [docs/ru/platform-build.md](docs/ru/platform-build.md).
 
 ## Workspace
 
-- `crates/sotto-core` — ядро без UI: настройки языка, шов распознавания (аудио → финальный текст), минимальный WAV-ридер, пути app data.
+- `crates/sotto-core` — ядро без UI: настройки языка, шов распознавания (аудио → финальный текст), спектр оверлея, постобработка (замены текста, пробел в конце), минимальный WAV-ридер, пути app data.
+- `crates/sotto-app` — десктоп-приложение на Tauri 2: трей, глобальные шорткаты, оверлей записи, окна статуса и настроек, вставка, звуки. Фронтенд — `crates/sotto-app/ui`, Rust — `crates/sotto-app/src-tauri`.
 - `crates/sotto-cli` — `sotto-dictate`, dev-вход в шов распознавания (файл + язык → текст).
 - `fixtures/` — тестовое аудио и эталонные транскрипты ([fixtures/README.ru.md](fixtures/README.ru.md)).
 
@@ -35,17 +41,22 @@ Mainline TinyASR — Apache-2.0; crates.io 0.1.0 — GPL-3.0-or-later, не ис
 
 ## Каталог моделей
 
-Recognizer грузит `en-ru-uk.tzf`, `silero_vad.onnx` и (для авто-языка) `tinylid.bin` из каталога моделей: `$SOTTO_MODEL_DIR` при заданной переменной, иначе `Sotto/models` в app data (`~/Library/Application Support` на macOS, `~/.local/share` на Linux, `%APPDATA%` на Windows).
+Recognizer грузит `en-ru-uk.tzf`, `silero_vad.onnx` и (для авто-языка) `tinylid.bin` из каталога моделей: `$SOTTO_MODEL_DIR` при заданной переменной, иначе `Sotto/models` в app data (`~/Library/Application Support` на macOS, `~/.local/share` на Linux, `%APPDATA%` на Windows). Приложение скачивает и проверяет их туда при первом запуске.
 
 ## Разработка
 
 ```sh
+# запуск десктоп-приложения (нужен Tauri CLI: cargo install tauri-cli --version "^2")
+cd crates/sotto-app/src-tauri && cargo tauri dev
+
 # файл + язык → committed text
 cargo run -p sotto-cli -- fixtures/ru_16k.wav --lang ru
 
-# fixture-тесты (нужен каталог моделей выше)
+# тесты (fixture-тестам нужен каталог моделей выше)
 cargo test
 ```
+
+В dev-профиле оптимизирована зависимость `tinyasr` (`[profile.dev.package.tinyasr]` в `Cargo.toml`), поэтому задержка диктовки в `cargo tauri dev` близка к release-сборке.
 
 ## Документация
 
@@ -57,10 +68,8 @@ cargo test
 
 ## Roadmap
 
-Доска **[sotto](https://github.com/users/rik-i/projects/1)** и issues с меткой [`roadmap`](https://github.com/rik-i/sotto/issues?q=is%3Aissue+label%3Aroadmap).
+Доска **[sotto](https://github.com/users/rik-i/projects/1)** и issues с меткой [`roadmap`](https://github.com/rik-i/sotto/issues?q=is%3Aissue+label%3Aroadmap); приёмочные чеклисты — в самих issues.
 
 | Статус | Тикеты | GitHub |
 |--------|--------|--------|
 | **Done** | 01–23 — от шва распознавания до overlay, трея, уведомлений, autostart, логов, CLI, Windows, Linux/X11, Wayland, paste, i18n, замен | [#1–#23](https://github.com/rik-i/sotto/issues?q=is%3Aissue+label%3Aroadmap) |
-
-Полный product spec: `.scratch/dictation/spec.md` (локально, в репозиторий не входит).

@@ -15,7 +15,7 @@ Tray app for local dictation on the TinyASR `en-ru-uk` pack. Models download on 
 ## Windows and tray
 
 - **Status** — phase (model load, recording, transcribing, pasting, error), partial text, notices (Wayland, local Esc, etc.).
-- **Settings** — microphone, languages, shortcuts, text replacements, autostart, sounds, overlay, open logs folder.
+- **Settings** — tabs: General (recognition and interface language, append space, sounds, overlay, autostart), Dictation (microphone with a level meter, test dictation), Shortcuts, Replacements; open logs folder.
 - **Tray** — status, settings, recognition language submenu, toggle, cancel, paste last transcript, quit.
 
 Tray glyph: template idle, teal while recording, red on error.
@@ -56,7 +56,7 @@ Settings toggle: macOS login item (SMAppService), Windows registry Run, Linux `~
 
 ## Logs
 
-Under app data `logs/` (button in settings). Logs never contain audio or transcript text.
+Under app data `logs/` (button in settings). Entries carry microsecond timestamps and per-stage timings (microphone open, first partial, recognition finish, paste). Logs never contain audio; the final transcript text is logged for each dictation.
 
 ## Build and manual check
 
