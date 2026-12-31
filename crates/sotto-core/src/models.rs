@@ -8,6 +8,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+use flate2::read::GzDecoder;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -16,10 +17,20 @@ use crate::recognition::{Recognizer, RecognitionError};
 /// JSON manifest shipped with the repository (`models/manifest.json`).
 pub const EMBEDDED_MANIFEST_JSON: &str = include_str!("../../../models/manifest.json");
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelTransport {
+    #[default]
+    Raw,
+    Gzip,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct ModelManifest {
     pub revision: String,
     pub base_url: String,
+    #[serde(default)]
+    pub transport: ModelTransport,
     pub files: Vec<ModelFileEntry>,
 }
 
@@ -40,7 +51,11 @@ impl ModelManifest {
     }
 
     pub fn url_for(&self, entry: &ModelFileEntry) -> String {
-        format!("{}{}", self.base_url, entry.name)
+        let leaf = match self.transport {
+            ModelTransport::Raw => entry.name.clone(),
+            ModelTransport::Gzip => format!("{}.gz", entry.name),
+        };
+        format!("{}{}", self.base_url, leaf)
     }
 }
 
@@ -203,16 +218,22 @@ pub fn ensure_models_with(
         for (index, entry) in manifest.files.iter().enumerate() {
             let dest = staging.join(&entry.name);
             let url = manifest.url_for(entry);
-            download_file(&url, &dest, entry.size, |done, total| {
-                report(&mut on_progress, ModelSyncProgress {
-                    phase: ModelSyncPhase::Downloading,
-                    file_index: index,
-                    file_count: manifest.files.len(),
-                    file_name: entry.name.clone(),
-                    bytes_done: done,
-                    bytes_total: total,
-                });
-            })?;
+            download_file(
+                &url,
+                &dest,
+                manifest.transport,
+                entry.size,
+                |done, total| {
+                    report(&mut on_progress, ModelSyncProgress {
+                        phase: ModelSyncPhase::Downloading,
+                        file_index: index,
+                        file_count: manifest.files.len(),
+                        file_name: entry.name.clone(),
+                        bytes_done: done,
+                        bytes_total: total,
+                    });
+                },
+            )?;
         }
 
         for (index, entry) in manifest.files.iter().enumerate() {
@@ -291,6 +312,7 @@ fn verify_file(path: &Path, entry: &ModelFileEntry) -> Result<(), ModelSyncError
 fn download_file(
     url: &str,
     dest: &Path,
+    transport: ModelTransport,
     expected_size: u64,
     mut on_bytes: impl FnMut(u64, u64),
 ) -> Result<(), ModelSyncError> {
@@ -308,13 +330,57 @@ fn download_file(
         });
     }
 
-    let mut reader = response.into_reader();
     let mut file = File::create(dest).map_err(|source| ModelSyncError::Io {
         path: dest.to_owned(),
         source,
     })?;
 
-    let mut hasher = Sha256::new();
+    let done = match transport {
+        ModelTransport::Raw => {
+            let mut reader = response.into_reader();
+            write_stream_to_file(
+                url,
+                dest,
+                &mut reader,
+                &mut file,
+                expected_size,
+                &mut on_bytes,
+            )?
+        }
+        ModelTransport::Gzip => {
+            let mut reader = GzDecoder::new(response.into_reader());
+            write_stream_to_file(
+                url,
+                dest,
+                &mut reader,
+                &mut file,
+                expected_size,
+                &mut on_bytes,
+            )?
+        }
+    };
+
+    if done != expected_size {
+        return Err(ModelSyncError::Verify {
+            file: dest
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("model")
+                .to_owned(),
+            detail: format!("expected size {expected_size}, got {done} after decode"),
+        });
+    }
+    Ok(())
+}
+
+fn write_stream_to_file(
+    url: &str,
+    dest: &Path,
+    reader: &mut dyn Read,
+    file: &mut File,
+    expected_size: u64,
+    on_bytes: &mut impl FnMut(u64, u64),
+) -> Result<u64, ModelSyncError> {
     let mut buf = [0u8; 64 * 1024];
     let mut done = 0u64;
     on_bytes(done, expected_size);
@@ -330,22 +396,10 @@ fn download_file(
             path: dest.to_owned(),
             source,
         })?;
-        hasher.update(&buf[..read]);
         done += read as u64;
         on_bytes(done.min(expected_size), expected_size);
     }
-
-    if done != expected_size {
-        return Err(ModelSyncError::Verify {
-            file: dest
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("model")
-                .to_owned(),
-            detail: format!("expected size {expected_size}, downloaded {done}"),
-        });
-    }
-    Ok(())
+    Ok(done)
 }
 
 #[cfg(test)]
@@ -363,6 +417,7 @@ mod tests {
         ModelManifest {
             revision: "test".to_owned(),
             base_url: base_url.to_owned(),
+            transport: ModelTransport::Raw,
             files: vec![ModelFileEntry {
                 name: name.to_owned(),
                 size: payload.len() as u64,
@@ -379,6 +434,7 @@ mod tests {
     #[test]
     fn embedded_manifest_lists_the_three_recognition_files() {
         let manifest = ModelManifest::embedded();
+        assert_eq!(manifest.transport, ModelTransport::Gzip);
         let names: Vec<_> = manifest.files.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(
             names,

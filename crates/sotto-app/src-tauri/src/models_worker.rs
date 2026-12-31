@@ -112,6 +112,7 @@ fn finish_sync(app: &AppHandle, result: Result<Recognizer, ModelSyncError>) {
             run_cold_start_commands(app);
         }
         Err(err) => {
+            log::error!("model sync failed: {err}");
             let ui = app
                 .state::<Mutex<ShellState>>()
                 .lock()

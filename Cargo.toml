@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.8"
+version = "0.3.9"
 edition = "2024"
 
 [workspace.dependencies]
@@ -16,6 +16,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 ureq = { version = "2.12", default-features = true }
+flate2 = "1.1"
 cpal = "0.15"
 arboard = "3.4"
 global-hotkey = "0.7"
