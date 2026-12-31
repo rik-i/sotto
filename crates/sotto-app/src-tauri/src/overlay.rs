@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use sotto_core::language::{Language, LanguageMode};
 use sotto_core::settings::SettingsStore;
-use sotto_core::overlay_spectrum::SpectrumSmoother;
+use sotto_core::overlay_spectrum::{SpectrumSmoother, BAND_COUNT};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::overlay_place::position_overlay;
@@ -21,7 +21,7 @@ pub enum OverlayPhase {
 #[derive(Clone, Debug, Serialize)]
 pub struct OverlayView {
     phase: OverlayPhase,
-    levels: [f32; 5],
+    levels: [f32; BAND_COUNT],
     words: String,
     language_badge: Option<String>,
     visible: bool,
@@ -32,7 +32,7 @@ pub struct OverlayRuntime {
     smoother: SpectrumSmoother,
     last_emit: Instant,
     phase: OverlayPhase,
-    frozen_levels: [f32; 5],
+    frozen_levels: [f32; BAND_COUNT],
 }
 
 impl OverlayRuntime {
@@ -41,11 +41,11 @@ impl OverlayRuntime {
             smoother: SpectrumSmoother::default(),
             last_emit: Instant::now() - Duration::from_millis(100),
             phase: OverlayPhase::Hidden,
-            frozen_levels: [0.0; 5],
+            frozen_levels: [0.0; BAND_COUNT],
         }
     }
 
-    pub fn push_audio(&mut self, samples: &[f32]) -> Option<[f32; 5]> {
+    pub fn push_audio(&mut self, samples: &[f32]) -> Option<[f32; BAND_COUNT]> {
         if self.phase != OverlayPhase::Recording {
             return None;
         }
@@ -109,7 +109,7 @@ pub fn show_recording(app: &AppHandle, runtime: &mut OverlayRuntime, language: L
             app,
             OverlayView {
                 phase: OverlayPhase::Recording,
-                levels: [0.0; 5],
+                levels: [0.0; BAND_COUNT],
                 words: "…".to_owned(),
                 language_badge: language_badge(language, None),
                 visible: true,
@@ -182,7 +182,7 @@ pub fn hide_after_delay(app: AppHandle, runtime: &mut OverlayRuntime) {
 fn hidden_view() -> OverlayView {
     OverlayView {
         phase: OverlayPhase::Hidden,
-        levels: [0.0; 5],
+        levels: [0.0; BAND_COUNT],
         words: String::new(),
         language_badge: None,
         visible: false,

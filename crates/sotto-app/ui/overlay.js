@@ -3,14 +3,21 @@ const { listen } = window.__TAURI__.event;
 const pill = document.getElementById("pill");
 const barsEl = document.getElementById("bars");
 const wordsEl = document.getElementById("words");
-const badgeEl = document.getElementById("badge");
 
-const bars = Array.from({ length: 5 }, () => {
-  const el = document.createElement("div");
-  el.className = "bar";
-  barsEl.appendChild(el);
-  return el;
-});
+let bars = [];
+
+function ensureBars(count) {
+  if (bars.length === count) {
+    return;
+  }
+  barsEl.replaceChildren();
+  bars = Array.from({ length: count }, () => {
+    const el = document.createElement("div");
+    el.className = "bar";
+    barsEl.appendChild(el);
+    return el;
+  });
+}
 
 function render(view) {
   if (!view.visible) {
@@ -21,17 +28,13 @@ function render(view) {
   pill.classList.toggle("fade-out", view.fade);
   pill.classList.toggle("processing", view.phase === "processing");
 
+  ensureBars(view.levels.length);
   view.levels.forEach((level, i) => {
-    const h = 3 + level * 18;
+    const v = Math.sqrt(Math.max(0, Math.min(1, level)));
+    const h = 3 + v * 18;
     bars[i].style.transform = `scaleY(${h / 22})`;
   });
   wordsEl.textContent = view.words || "…";
-  if (view.language_badge) {
-    badgeEl.hidden = false;
-    badgeEl.textContent = view.language_badge;
-  } else {
-    badgeEl.hidden = true;
-  }
 
   if (appearing && !view.fade) {
     requestAnimationFrame(() => {
@@ -46,4 +49,4 @@ listen("overlay-state", (event) => {
   render(event.payload);
 });
 
-render({ visible: false, levels: [0, 0, 0, 0, 0], words: "", phase: "hidden", fade: false });
+render({ visible: false, levels: [], words: "", phase: "hidden", fade: false });

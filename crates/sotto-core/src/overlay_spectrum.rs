@@ -1,7 +1,7 @@
-const BAND_COUNT: usize = 5;
+pub const BAND_COUNT: usize = 9;
 const FFT_SIZE: usize = 256;
 
-/// Smoothed five-band spectrum levels in `0.0..=1.0`.
+/// Smoothed nine-band spectrum levels in `0.0..=1.0`.
 #[derive(Clone, Debug, Default)]
 pub struct SpectrumSmoother {
     levels: [f32; BAND_COUNT],
@@ -52,17 +52,24 @@ fn band_energy(samples: &[f32]) -> [f32; BAND_COUNT] {
         magnitudes[k] = (re * re + im * im).sqrt() / FFT_SIZE as f32;
     }
     let bands = [
-        (1, 3),
-        (3, 6),
-        (6, 12),
-        (12, 24),
-        (24, magnitudes.len()),
+        (1, 2),
+        (2, 3),
+        (3, 5),
+        (5, 8),
+        (8, 12),
+        (12, 18),
+        (18, 28),
+        (28, 48),
+        (48, magnitudes.len()),
     ];
+    // Speech energy falls off steeply with frequency; these gains level the bands so
+    // every bar visibly reacts to a voice (measured on the RU/EN fixtures).
+    const GAINS: [f32; BAND_COUNT] = [4.0, 3.0, 3.0, 2.0, 3.5, 10.0, 15.0, 18.0, 30.0];
     let mut out = [0.0f32; BAND_COUNT];
     for (idx, (start, end)) in bands.into_iter().enumerate() {
         let sum: f32 = magnitudes[start..end.min(magnitudes.len())].iter().sum();
         let len = (end - start).max(1) as f32;
-        out[idx] = (sum / len) * 8.0;
+        out[idx] = ((sum / len) * 8.0 * GAINS[idx]).clamp(0.0, 1.0);
     }
     out
 }
@@ -76,5 +83,17 @@ mod tests {
         let mut s = SpectrumSmoother::default();
         let levels = s.push_samples(&[0.0; 512]);
         assert!(levels.iter().all(|l| *l < 0.05));
+    }
+
+
+    #[test]
+    fn a_tone_lights_up_bands() {
+        let mut s = SpectrumSmoother::default();
+        let tone: Vec<f32> = (0..512)
+            .map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 16000.0).sin() * 0.5)
+            .collect();
+        let levels = s.push_samples(&tone);
+        assert_eq!(levels.len(), BAND_COUNT);
+        assert!(levels.iter().any(|l| *l > 0.2), "{levels:?}");
     }
 }
