@@ -22,6 +22,21 @@ runs on-device after the models are downloaded on first launch.
 
 Product overview: [docs/overview.md](docs/overview.md) · [docs/ru/overview.md](docs/ru/overview.md).
 
+## Install
+
+Releases: [github.com/rik-i/sotto/releases](https://github.com/rik-i/sotto/releases).
+
+- **macOS (Apple Silicon):** open `*_aarch64.dmg`, drag **Sotto** to **Applications**, then run it from `/Applications/Sotto.app`.
+- **Windows:** run `*-setup.exe` or install the `.msi` (recommended for in-app updates).
+
+macOS builds are not notarized (no Apple Developer signing). After a browser download, Gatekeeper may say the app is “damaged”. Remove the download quarantine flag and launch:
+
+```sh
+xattr -cr /Applications/Sotto.app
+```
+
+Alternatively, right-click **Sotto.app** → **Open** → **Open** once.
+
 ## Workspace
 
 - `crates/sotto-core` — headless core: language settings, the recognition seam (audio in,

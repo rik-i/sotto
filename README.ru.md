@@ -13,6 +13,21 @@
 
 Подробнее о поведении и ограничениях по платформам: [docs/ru/overview.md](docs/ru/overview.md). Сборка Windows/Linux: [docs/ru/platform-build.md](docs/ru/platform-build.md).
 
+## Установка
+
+Релизы: [github.com/rik-i/sotto/releases](https://github.com/rik-i/sotto/releases).
+
+- **macOS (Apple Silicon):** открой `*_aarch64.dmg`, перетащи **Sotto** в **Программы**, запускай из `/Applications/Sotto.app`.
+- **Windows:** `*-setup.exe` или `.msi` (удобнее для обновлений из приложения).
+
+Сборки для macOS без notarization (нет Apple Developer). После скачивания из браузера macOS может писать, что приложение «повреждено». Сними quarantine и запусти:
+
+```sh
+xattr -cr /Applications/Sotto.app
+```
+
+Либо один раз: ПКМ по **Sotto.app** → **Открыть** → **Открыть**.
+
 ## Workspace
 
 - `crates/sotto-core` — ядро без UI: настройки языка, шов распознавания (аудио → финальный текст), спектр оверлея, постобработка (пробел в конце), минимальный WAV-ридер, пути app data.
