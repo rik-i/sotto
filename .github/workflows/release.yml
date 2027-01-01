@@ -21,17 +21,36 @@ jobs:
             args: "--target aarch64-apple-darwin"
             rust-targets: "aarch64-apple-darwin"
     runs-on: ${{ matrix.platform }}
+    env:
+      CARGO_HOME: ${{ github.workspace }}/.cargo
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
+
+      - name: Prepare CARGO_HOME
+        shell: bash
+        run: mkdir -p "$CARGO_HOME"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust-targets }}
 
-      - name: Cache cargo registry and target
+      - name: Cache cargo registry (shared across releases)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.CARGO_HOME }}/registry
+            ${{ env.CARGO_HOME }}/git
+          key: v1-${{ matrix.platform }}-cargo-registry-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            v1-${{ matrix.platform }}-cargo-registry-
+
+      - name: Cache cargo target
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.platform }}
+          shared-key: ${{ matrix.platform }}
+          add-job-id-key: false
+          cache-all-crates: true
           workspaces: ". -> target"
           cache-on-failure: true
 
