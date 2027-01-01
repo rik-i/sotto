@@ -131,6 +131,20 @@ fn partial_text_is_available_during_a_session_and_cleared_on_finish() {
 }
 
 #[test]
+fn a_short_utterance_falls_back_to_the_last_partial_text() {
+    // Half a second of speech: TinyASR shows a partial but its final decode goes blank.
+    // The words the user saw must still be committed.
+    let samples = read_fixture("ru_16k.wav");
+    let mut short: Vec<f32> = samples[..SAMPLE_RATE as usize / 2].to_vec();
+    short.extend(std::iter::repeat(0.0).take(SAMPLE_RATE as usize * 3 / 2));
+
+    let transcript = transcribe(recognizer(), &short, LanguageMode::Fixed(Language::Ru));
+    assert!(!transcript.text.is_empty(), "partial text must survive an empty final");
+    assert!(!transcript.text.contains("..."), "the unfinished-word marker is stripped");
+    assert!(!transcript.text.contains('\u{2026}'));
+}
+
+#[test]
 fn cancel_clears_partial_text_and_commits_nothing() {
     let samples = read_fixture("en_16k.wav");
     let mut dictation = recognizer().start(LanguageMode::Fixed(Language::En)).unwrap();

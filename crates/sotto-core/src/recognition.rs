@@ -187,6 +187,9 @@ pub struct Dictation<'r> {
     peak: f32,
     committed_words: Vec<Word>,
     partial: Option<String>,
+    /// The last non-empty partial text shown during the dictation; used as a fallback
+    /// when a short utterance ends before any word is finalized.
+    last_partial: Option<String>,
     /// The chosen language: the fixed mode's, or TinyLID's answer in automatic mode.
     resolved: Option<Language>,
     done: Option<Transcript>,
@@ -209,6 +212,7 @@ impl<'r> Dictation<'r> {
             peak: 0.0,
             committed_words: Vec::new(),
             partial: None,
+            last_partial: None,
             resolved,
             done: None,
         })
@@ -250,6 +254,9 @@ impl<'r> Dictation<'r> {
         if auto_ready {
             self.resolve_auto()?;
         }
+        if let Some(partial) = self.partial.as_deref().filter(|p| !p.trim().is_empty()) {
+            self.last_partial = Some(partial.to_owned());
+        }
         Ok(self.update())
     }
 
@@ -257,7 +264,9 @@ impl<'r> Dictation<'r> {
     ///
     /// Audio with no VAD speech, or whose peak is below -40 dBFS (near-silence), commits
     /// empty text. In automatic mode an utterance shorter than the 1.5 s mark is resolved
-    /// here from the buffered audio. Partial text is cleared.
+    /// here from the buffered audio. When a short utterance ends before TinyASR finalizes
+    /// any word, the last partial text shown during the dictation is returned instead, so
+    /// the words the user saw are not lost. Partial text is cleared.
     pub fn finish(&mut self) -> Result<Transcript, RecognitionError> {
         if let Some(transcript) = &self.done {
             return Ok(transcript.clone());
@@ -275,7 +284,7 @@ impl<'r> Dictation<'r> {
                     apply_events(events, &mut self.committed_words, &mut self.partial);
                     join_words(&self.committed_words)
                 };
-                Transcript { text, language: self.resolved }
+                Transcript { text: self.text_or_partial(text), language: self.resolved }
             }
             State::AutoBuffering { audio } => {
                 if silent {
@@ -289,7 +298,8 @@ impl<'r> Dictation<'r> {
                     events.extend(session.finish());
                     apply_events(events, &mut self.committed_words, &mut self.partial);
                     self.resolved = Some(language);
-                    Transcript { text: join_words(&self.committed_words), language: Some(language) }
+                    let text = join_words(&self.committed_words);
+                    Transcript { text: self.text_or_partial(text), language: Some(language) }
                 }
             }
             State::AutoResolved { mut session, language } => {
@@ -301,7 +311,7 @@ impl<'r> Dictation<'r> {
                     apply_events(events, &mut self.committed_words, &mut self.partial);
                     join_words(&self.committed_words)
                 };
-                Transcript { text, language: Some(language) }
+                Transcript { text: self.text_or_partial(text), language: Some(language) }
             }
             State::Done => Transcript { text: self.committed(), language: self.resolved },
         };
@@ -309,6 +319,18 @@ impl<'r> Dictation<'r> {
         self.partial = None;
         self.done = Some(transcript.clone());
         Ok(transcript)
+    }
+
+    /// The finalized text, or the last partial shown when the final decode came back empty
+    /// (TinyASR drops the open words of a short utterance whose re-decode goes blank).
+    fn text_or_partial(&self, text: String) -> String {
+        if !text.trim().is_empty() {
+            return text;
+        }
+        match &self.last_partial {
+            Some(partial) => partial_text(partial).unwrap_or_default(),
+            None => text,
+        }
     }
 
     /// Discards the dictation: the session is dropped, nothing is committed, and partial
@@ -466,6 +488,18 @@ fn join_words(words: &[Word]) -> String {
     out
 }
 
+/// A partial text usable as a final transcript: trimmed, and without the "…" marker
+/// TinyASR puts on an unfinished last word.
+fn partial_text(partial: &str) -> Option<String> {
+    let trimmed = partial.trim();
+    let stripped = trimmed
+        .strip_suffix("...")
+        .or_else(|| trimmed.strip_suffix("…"))
+        .unwrap_or(trimmed)
+        .trim_end();
+    (!stripped.is_empty()).then(|| stripped.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -489,5 +523,14 @@ mod tests {
     #[test]
     fn no_words_is_empty_text() {
         assert_eq!(join_words(&[]), "");
+    }
+
+    #[test]
+    fn partial_text_drops_the_unfinished_word_marker() {
+        assert_eq!(partial_text("Наше время...").as_deref(), Some("Наше время"));
+        assert_eq!(partial_text("Наше время…").as_deref(), Some("Наше время"));
+        assert_eq!(partial_text("  При  ").as_deref(), Some("При"));
+        assert_eq!(partial_text("..."), None);
+        assert_eq!(partial_text("   "), None);
     }
 }

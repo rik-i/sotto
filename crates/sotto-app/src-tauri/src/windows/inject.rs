@@ -2,7 +2,9 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{BOOL, CloseHandle, GetLastError, HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{
+    SetLastError, BOOL, CloseHandle, GetLastError, HANDLE, HWND, LPARAM, WPARAM, WIN32_ERROR,
+};
 use windows::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_ELEVATION,
     TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenElevation, TokenIntegrityLevel,
@@ -84,8 +86,14 @@ pub fn send_ctrl_v() -> bool {
                 is_elevated(target_pid),
             );
             // Legacy path: some input filters block the SendInput call only.
+            // It is the path that works on machines where SendInput inserts nothing,
+            // so it counts as a successful paste: no WM_PASTE second attempt (that
+            // would paste twice into classic edit controls) and no error notification.
             let kb_err = send_ctrl_v_keybd();
             log::info!("paste: keybd_event fallback issued, last_error={kb_err}");
+            if kb_err == 0 {
+                return true;
+            }
         }
         wm_paste_fallback(target);
         false
@@ -133,6 +141,7 @@ fn any_modifier_down() -> bool {
 /// Ctrl+V via the legacy `keybd_event` path; returns the last Win32 error.
 fn send_ctrl_v_keybd() -> u32 {
     unsafe {
+        SetLastError(WIN32_ERROR(0));
         let down = KEYBD_EVENT_FLAGS(0);
         let up = KEYEVENTF_KEYUP;
         keybd_event(VK_CONTROL.0 as u8, 0, down, 0);
