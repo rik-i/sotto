@@ -14,6 +14,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
     KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
+    keybd_event,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo,
@@ -82,6 +83,9 @@ pub fn send_ctrl_v() -> bool {
                 integrity_label(target_pid),
                 is_elevated(target_pid),
             );
+            // Legacy path: some input filters block the SendInput call only.
+            let kb_err = send_ctrl_v_keybd();
+            log::info!("paste: keybd_event fallback issued, last_error={kb_err}");
         }
         wm_paste_fallback(target);
         false
@@ -124,6 +128,20 @@ fn any_modifier_down() -> bool {
     [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
         .iter()
         .any(|vk| unsafe { GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000 != 0 })
+}
+
+/// Ctrl+V via the legacy `keybd_event` path; returns the last Win32 error.
+fn send_ctrl_v_keybd() -> u32 {
+    unsafe {
+        let down = KEYBD_EVENT_FLAGS(0);
+        let up = KEYEVENTF_KEYUP;
+        keybd_event(VK_CONTROL.0 as u8, 0, down, 0);
+        keybd_event(VK_V.0 as u8, 0, down, 0);
+        thread::sleep(Duration::from_millis(15));
+        keybd_event(VK_V.0 as u8, 0, up, 0);
+        keybd_event(VK_CONTROL.0 as u8, 0, up, 0);
+        GetLastError().0
+    }
 }
 
 /// Returns how many events were inserted and the last Win32 error.
