@@ -2,8 +2,15 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{GetLastError, HWND, LPARAM, WPARAM};
-use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::Security::{
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_ELEVATION,
+    TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenElevation, TokenIntegrityLevel,
+};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
     KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
@@ -57,11 +64,19 @@ pub fn send_ctrl_v() -> bool {
         // SendInput delivers to the foreground window's input queue, so only
         // inject when the foreground is not one of our own windows.
         if fg == target || !is_own_window(fg) {
-            let (sent, err) = send_ctrl_v_input();
-            if sent {
+            let (sent_count, err) = send_ctrl_v_input();
+            if sent_count == 4 {
                 return true;
             }
-            log::info!("paste: SendInput failed ({err})");
+            let mut target_pid = 0u32;
+            let _ = GetWindowThreadProcessId(target, Some(&mut target_pid));
+            log::info!(
+                "paste: SendInput inserted {sent_count}/4 err={err} self=(IL {}, elevated={:?}) target_pid={target_pid} (IL {}, elevated={:?})",
+                integrity_label(GetCurrentProcessId()),
+                is_elevated(GetCurrentProcessId()),
+                integrity_label(target_pid),
+                is_elevated(target_pid),
+            );
         }
         wm_paste_fallback(target);
         false
@@ -106,16 +121,85 @@ fn any_modifier_down() -> bool {
         .any(|vk| unsafe { GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000 != 0 })
 }
 
-/// Returns whether all four events were inserted and the last Win32 error.
-fn send_ctrl_v_input() -> (bool, u32) {
+/// Returns how many events were inserted and the last Win32 error.
+fn send_ctrl_v_input() -> (u32, u32) {
     unsafe {
         let batch = ctrl_v_inputs();
         let sent = SendInput(&batch, std::mem::size_of::<INPUT>() as i32);
-        if sent == batch.len() as u32 {
-            (true, 0)
+        (sent, GetLastError().0)
+    }
+}
+
+fn open_token(pid: u32) -> Option<HANDLE> {
+    unsafe {
+        let process = if pid == GetCurrentProcessId() {
+            GetCurrentProcess()
         } else {
-            (false, GetLastError().0)
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?
+        };
+        let mut token = HANDLE::default();
+        let ok = OpenProcessToken(process, TOKEN_QUERY, &mut token).is_ok();
+        if pid != GetCurrentProcessId() {
+            let _ = CloseHandle(process);
         }
+        ok.then_some(token)
+    }
+}
+
+fn integrity_label(pid: u32) -> String {
+    let Some(token) = open_token(pid) else {
+        return "unavailable".to_owned();
+    };
+    unsafe {
+        let mut needed = 0u32;
+        let _ = GetTokenInformation(token, TokenIntegrityLevel, None, 0, &mut needed);
+        let mut buf = vec![0u8; needed as usize];
+        let ok = GetTokenInformation(
+            token,
+            TokenIntegrityLevel,
+            Some(buf.as_mut_ptr().cast()),
+            needed,
+            &mut needed,
+        )
+        .is_ok();
+        let _ = CloseHandle(token);
+        if !ok || buf.len() < std::mem::size_of::<TOKEN_MANDATORY_LABEL>() {
+            return "unavailable".to_owned();
+        }
+        let label = &*(buf.as_ptr() as *const TOKEN_MANDATORY_LABEL);
+        let sid = label.Label.Sid;
+        let count_ptr = GetSidSubAuthorityCount(sid);
+        if count_ptr.is_null() || *count_ptr == 0 {
+            return "unavailable".to_owned();
+        }
+        let rid = *GetSidSubAuthority(sid, (*count_ptr as u32) - 1);
+        let name = match rid {
+            0x1000 => "low",
+            0x2000 => "medium",
+            0x2100 => "medium-plus",
+            0x3000 => "high",
+            0x4000 => "system",
+            _ => "custom",
+        };
+        format!("{name}/0x{rid:x}")
+    }
+}
+
+fn is_elevated(pid: u32) -> Option<bool> {
+    let token = open_token(pid)?;
+    unsafe {
+        let mut info = TOKEN_ELEVATION::default();
+        let mut needed = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some((&mut info as *mut TOKEN_ELEVATION).cast()),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut needed,
+        )
+        .is_ok();
+        let _ = CloseHandle(token);
+        ok.then(|| info.TokenIsElevated != 0)
     }
 }
 
