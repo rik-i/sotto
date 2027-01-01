@@ -280,17 +280,15 @@ pub fn sync_tray(app: &AppHandle, shell: &ShellState, last: &LastTranscript) -> 
             _ => text(ui, "app.name").to_owned(),
         };
         tray.set_tooltip(Some(tooltip))?;
-        let (bytes, template) = match shell.status {
-            StatusState::Recording => (include_bytes!("../icons/tray-recording.png").as_slice(), false),
-            StatusState::Error => (include_bytes!("../icons/tray-error.png").as_slice(), false),
-            _ => (include_bytes!("../icons/tray-idle.png").as_slice(), true),
+        let bytes = match shell.status {
+            StatusState::Recording | StatusState::Transcribing | StatusState::Pasting => {
+                include_bytes!("../icons/tray-recording.png").as_slice()
+            }
+            StatusState::Error => include_bytes!("../icons/tray-error.png").as_slice(),
+            _ => include_bytes!("../icons/tray-idle.png").as_slice(),
         };
         if let Ok(icon) = tauri::image::Image::from_bytes(bytes) {
-            if template {
-                let _ = tray.set_icon_templated(Some(icon));
-            } else {
-                let _ = tray.set_icon(Some(icon));
-            }
+            let _ = tray.set_icon(Some(icon));
         }
     }
     Ok(())

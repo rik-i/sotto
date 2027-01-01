@@ -476,6 +476,28 @@ button:disabled {
   flex: none;
 }
 
+.field-row .level-meter {
+  flex: 0 0 4.5rem;
+}
+
+button.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.35rem 0.45rem;
+}
+
+.btn-icon {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 button.secondary.danger {
   color: var(--danger);
   border-color: var(--danger);
@@ -641,7 +663,7 @@ button.secondary.danger:hover {
 }
 
 .test-dictation textarea {
-  min-height: 6rem;
+  min-height: 3.4rem;
 }
 
 .settings .card .notice {
@@ -760,6 +782,15 @@ button.secondary.danger:hover {
   background: var(--surface-2);
   border: 1px solid var(--border);
   overflow: hidden;
+}
+
+.updates-block .notice {
+  min-height: 1.1em;
+  color: var(--muted);
+}
+
+.update-error {
+  color: var(--danger);
 }
 
 .level-bar {

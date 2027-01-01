@@ -62,6 +62,15 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJDMDE0QjNENUE1NUNBNEIKUldSTHlsVmFQVXNCdkErelZBWlBhcFdZWkVrWVh2TWtuQmNkRTRNQ2Jua3BORzBGNDhoUWN0aUkK",
+      "endpoints": [
+        "https://github.com/rik-i/sotto/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

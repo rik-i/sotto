@@ -39,6 +39,7 @@ mod paste_types;
 mod platform;
 mod tray_menu;
 mod tray_state;
+mod updates;
 mod dictation;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -282,7 +283,7 @@ pub(crate) fn rebuild_tray(app: &AppHandle, ui_language: UiLanguage) -> tauri::R
 
     let menu = tray_menu::build_menu(app)?;
     let mut builder = TrayIconBuilder::with_id("main")
-        .icon_templated(icon)
+        .icon(icon)
         .tooltip(text(ui, "app.name"))
         .menu(&menu)
         .on_menu_event(|app, event| {
@@ -451,7 +452,8 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
         .enable_macos_default_menu(false)
         .plugin(logging::file_plugin_builder().build())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_opener::init());
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build());
     builder = autostart::install_autostart_plugin(builder);
 
     let builder = builder
@@ -493,6 +495,8 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
             quit_app,
             logging::open_logs_folder,
             open_project_page,
+            updates::check_update,
+            updates::install_update,
             apply_theme,
             #[cfg(target_os = "macos")]
             open_accessibility_settings,

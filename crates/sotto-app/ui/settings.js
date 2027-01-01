@@ -35,8 +35,16 @@ function applyCatalogLabels(c) {
   document.getElementById("btn-open-logs").textContent = c["settings.open_logs"];
   document.getElementById("label-reset").textContent = c["settings.reset"];
   document.getElementById("btn-reset").textContent = c["settings.reset.button"];
-  document.getElementById("btn-refresh-devices").textContent =
-    c["settings.input_device.refresh"];
+  const refreshBtn = document.getElementById("btn-refresh-devices");
+  refreshBtn.title = c["settings.input_device.refresh"];
+  refreshBtn.setAttribute("aria-label", c["settings.input_device.refresh"]);
+  document.getElementById("label-section-appearance").textContent =
+    c["settings.section.appearance"];
+  document.getElementById("label-section-behavior").textContent =
+    c["settings.section.behavior"];
+  document.getElementById("label-section-app").textContent =
+    c["settings.section.app"];
+  document.getElementById("label-updates").textContent = c["settings.updates"];
   document.getElementById("btn-save").textContent = c["settings.save"];
   document.getElementById("tab-general-label").textContent = c["settings.tab.general"];
   document.getElementById("tab-dictation-label").textContent = c["settings.tab.dictation"];
@@ -287,6 +295,7 @@ async function applyEditorView(view) {
     saved.textContent = "";
   }
   updateCaptureUi();
+  if (!updateBusy) setUpdatesUi(updateAvailable ? "available" : "idle", updateAvailable?.version ?? "");
   savedSnapshot = formState();
   updateDirty();
   await syncTestDictationUi(c);
@@ -314,6 +323,7 @@ document.getElementById("ui-language").addEventListener("change", async (event) 
     document.getElementById("ui-language").value = ui;
     themeSelect.value = theme;
     updateCaptureUi();
+    setUpdatesUi(updateState, updateStateVersion);
   } catch (err) {
     console.error(err);
   }
@@ -523,6 +533,100 @@ async function loadVersion() {
   if (!el) return;
   el.textContent = `v${await invoke("app_version")}`;
 }
+
+let updateAvailable = null;
+let updateBusy = false;
+let updateState = "idle";
+let updateStateVersion = "";
+
+function setUpdatesUi(state, version = "") {
+  updateState = state;
+  updateStateVersion = version;
+  const c = catalogCache;
+  const status = document.getElementById("update-status");
+  const btn = document.getElementById("btn-update");
+  status.classList.remove("update-error");
+  btn.disabled = updateBusy;
+  if (state === "checking") {
+    status.textContent = c["settings.updates.checking"] ?? "";
+    btn.textContent = c["settings.updates.check"] ?? "";
+  } else if (state === "up_to_date") {
+    status.textContent = c["settings.updates.up_to_date"] ?? "";
+    btn.textContent = c["settings.updates.check"] ?? "";
+  } else if (state === "available") {
+    status.textContent = `${c["settings.updates.available"] ?? ""} ${version}`.trim();
+    btn.textContent = c["settings.updates.install"] ?? "";
+  } else if (state === "downloading") {
+    status.textContent = c["settings.updates.downloading"] ?? "";
+    btn.textContent = c["settings.updates.install"] ?? "";
+  } else if (state === "installing") {
+    status.textContent = c["settings.updates.installing"] ?? "";
+    btn.textContent = c["settings.updates.install"] ?? "";
+  } else if (state === "ready") {
+    status.textContent = c["settings.updates.ready"] ?? "";
+    btn.textContent = c["settings.updates.restart"] ?? "";
+  } else if (state === "error") {
+    status.classList.add("update-error");
+    status.textContent = version || c["settings.updates.failed"] || "";
+    btn.textContent = updateAvailable
+      ? c["settings.updates.install"] ?? ""
+      : c["settings.updates.check"] ?? "";
+  } else {
+    status.textContent = "";
+    btn.textContent = c["settings.updates.check"] ?? "";
+  }
+}
+
+async function checkUpdates() {
+  if (updateBusy) return;
+  const c = catalogCache;
+  updateBusy = true;
+  updateAvailable = null;
+  setUpdatesUi("checking");
+  try {
+    const info = await invoke("check_update");
+    updateBusy = false;
+    if (info && info.version) {
+      updateAvailable = info;
+      setUpdatesUi("available", info.version);
+    } else {
+      setUpdatesUi("up_to_date");
+    }
+  } catch (err) {
+    console.error(err);
+    updateBusy = false;
+    setUpdatesUi("error", c["settings.updates.check_failed"] ?? "");
+  }
+}
+
+async function installUpdate() {
+  if (updateBusy) return;
+  if (!updateAvailable) {
+    await checkUpdates();
+    return;
+  }
+  const c = catalogCache;
+  updateBusy = true;
+  setUpdatesUi("downloading");
+  try {
+    await invoke("install_update");
+    // On success the app restarts (or, on Windows, the installer closes it).
+    setUpdatesUi("installing");
+  } catch (err) {
+    console.error(err);
+    updateBusy = false;
+    setUpdatesUi("error", c["settings.updates.failed"] ?? "");
+  }
+}
+
+document.getElementById("btn-update").addEventListener("click", () => {
+  if (updateAvailable) installUpdate();
+  else checkUpdates();
+});
+
+listen("update-progress", () => {
+  if (updateBusy) setUpdatesUi("downloading");
+});
 
 showTab(activeTab);
 
