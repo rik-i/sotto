@@ -560,7 +560,7 @@ fn process_hotkey_action(
                 crate::macos::microphone::is_granted()
             );
             let mic_at = std::time::Instant::now();
-            match open_mic(rt_tx.clone(), overlay_audio_tx, mic_err_tx.clone()) {
+            match open_mic(app, rt_tx.clone(), overlay_audio_tx, mic_err_tx.clone()) {
                 Ok(stream) => {
                     let mic_open_elapsed = mic_at.elapsed();
                     *mic = Some(stream);
@@ -815,6 +815,7 @@ fn finish_paste(
 }
 
 fn open_mic(
+    app: &AppHandle,
     rt_tx: Sender<RtCommand>,
     overlay_tx: Sender<Vec<f32>>,
     mic_err_tx: Sender<()>,
@@ -824,7 +825,7 @@ fn open_mic(
         .unwrap_or_default();
     let ui = settings.ui_language;
     #[cfg(target_os = "macos")]
-    if crate::macos::microphone::is_denied() {
+    if !crate::macos::microphone::prepare_for_input_capture(app) {
         return Err(text(ui, "status.error.mic_denied").to_owned());
     }
     let device = resolve_input_device(&settings).map_err(|err| classify_mic_error(&err, ui))?;

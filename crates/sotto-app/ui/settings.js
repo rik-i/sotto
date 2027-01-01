@@ -376,7 +376,7 @@ document.getElementById("btn-test-dictation").addEventListener("click", async ()
     console.error(err);
   }
   if (wasActive) {
-    restartMeter();
+    scheduleMeterRestart();
   }
 });
 
@@ -444,12 +444,18 @@ document.addEventListener("keydown", async (event) => {
   }
 });
 
+let meterRestartTimer = null;
+
+function scheduleMeterRestart() {
+  if (testDictationActive) return;
+  clearTimeout(meterRestartTimer);
+  meterRestartTimer = setTimeout(() => {
+    restartMeter().catch(() => {});
+  }, 200);
+}
+
 listen("settings-refresh", () => {
-  refresh()
-    .then(() => {
-      if (!testDictationActive) restartMeter();
-    })
-    .catch(console.error);
+  refresh().catch(console.error);
 });
 
 listen("settings-test-partial", (event) => {
@@ -479,7 +485,7 @@ async function restartMeter() {
 }
 
 document.getElementById("input-device").addEventListener("change", () => {
-  restartMeter();
+  scheduleMeterRestart();
 });
 
 document.querySelector(".settings .content").addEventListener("input", updateDirty);
@@ -490,7 +496,7 @@ document.getElementById("btn-refresh-devices").addEventListener("click", async (
     const view = await invoke("get_settings_editor");
     fillDeviceSelect(view, document.getElementById("input-device").value);
     updateDirty();
-    restartMeter();
+    scheduleMeterRestart();
   } catch (err) {
     console.error(err);
   }
@@ -633,9 +639,7 @@ listen("update-progress", () => {
 showTab(activeTab);
 
 loadVersion().catch(console.error);
-refresh()
-  .then(() => restartMeter())
-  .catch(console.error);
+refresh().catch(console.error);
 
 window.addEventListener("beforeunload", () => {
   invoke("stop_input_level_meter").catch(() => {});

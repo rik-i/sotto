@@ -64,7 +64,7 @@ pub(crate) fn begin_settings_dictation_test(
         return Err(text(ui, "settings.test_dictation.busy").to_owned());
     }
     #[cfg(target_os = "macos")]
-    if crate::macos::microphone::is_denied() {
+    if !crate::macos::microphone::prepare_for_input_capture(&app) {
         return Err(text(ui, "status.error.mic_denied").to_owned());
     }
 

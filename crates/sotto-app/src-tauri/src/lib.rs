@@ -210,7 +210,9 @@ pub(crate) fn refresh_all_windows(app: &AppHandle) {
         let _ = window.emit("status-refresh", ());
     }
     if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
-        let _ = window.emit("settings-refresh", ());
+        if window.is_visible().unwrap_or(false) {
+            let _ = window.emit("settings-refresh", ());
+        }
     }
 }
 
@@ -588,7 +590,9 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
                         let _ = window.emit("status-refresh", ());
                     }
                     SETTINGS_WINDOW => {
+                        let app = window.app_handle();
                         let _ = window.emit("settings-refresh", ());
+                        let _ = settings_window::try_start_level_meter(app, None);
                     }
                     _ => {}
                 }

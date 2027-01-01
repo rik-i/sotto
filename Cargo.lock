@@ -3925,6 +3925,7 @@ dependencies = [
  "arboard",
  "ashpd",
  "async-std",
+ "block2",
  "core-foundation",
  "core-graphics",
  "cpal",

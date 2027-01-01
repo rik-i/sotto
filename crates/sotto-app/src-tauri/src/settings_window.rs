@@ -152,7 +152,10 @@ pub(crate) fn open_settings(app: &AppHandle) {
     crate::apply_window_theme(app, theme);
     let _ = window.show();
     let _ = window.set_focus();
+    #[cfg(target_os = "macos")]
+    let _ = crate::macos::microphone::prepare_for_input_capture(app);
     let _ = window.emit("settings-refresh", ());
+    let _ = try_start_level_meter(app, None);
 }
 
 fn build_editor(settings: &Settings, message: Option<String>) -> SettingsEditorView {
@@ -182,12 +185,17 @@ fn build_editor(settings: &Settings, message: Option<String>) -> SettingsEditorV
     }
 }
 
-#[tauri::command]
-pub(crate) fn start_input_level_meter(
-    app: AppHandle,
-    slot: State<'_, crate::audio_devices::LevelMeterSlot>,
-    input_device: Option<String>,
-) -> Result<(), String> {
+pub(crate) fn try_start_level_meter(app: &AppHandle, input_device: Option<String>) -> Result<(), String> {
+    if !settings_window_shown(app) {
+        log::debug!("level meter: skipped (settings window hidden)");
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    if !crate::macos::microphone::may_open_input_stream() {
+        log::debug!("level meter: skipped (microphone not authorized)");
+        return Ok(());
+    }
+    let slot = app.state::<crate::audio_devices::LevelMeterSlot>();
     let mut settings = SettingsStore::for_app()
         .map(|s| s.load())
         .unwrap_or_default();
@@ -195,13 +203,27 @@ pub(crate) fn start_input_level_meter(
         settings.input_device = Some(id);
     }
     let device = crate::audio_devices::resolve_input_device(&settings)?;
-    let meter = crate::audio_devices::start_level_meter(app, device)?;
+    let meter = crate::audio_devices::start_level_meter(app.clone(), device)?;
     let mut guard = slot.0.lock().expect("level meter");
     if let Some(old) = guard.take() {
         drop(old);
     }
     *guard = Some(meter);
     Ok(())
+}
+
+fn settings_window_shown(app: &AppHandle) -> bool {
+    app.get_webview_window(SETTINGS_WINDOW)
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+pub(crate) fn start_input_level_meter(
+    app: AppHandle,
+    input_device: Option<String>,
+) -> Result<(), String> {
+    try_start_level_meter(&app, input_device)
 }
 
 #[tauri::command]

@@ -19,10 +19,15 @@ pub struct LevelMeterHandle {
 
 impl LevelMeterHandle {
     pub fn stop(&mut self) {
+        if self.thread.is_none() {
+            return;
+        }
+        log::info!("level meter: stopping");
         self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        log::info!("level meter: stopped");
     }
 }
 
@@ -133,6 +138,8 @@ fn device_id(name: &str) -> String {
 }
 
 pub fn start_level_meter(app: AppHandle, device: cpal::Device) -> Result<LevelMeterHandle, String> {
+    let device_name = device.name().unwrap_or_default();
+    log::info!("level meter: spawn thread for device={device_name:?}");
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stop_flag = Arc::clone(&stop);
     let handle = thread::Builder::new()
@@ -140,11 +147,16 @@ pub fn start_level_meter(app: AppHandle, device: cpal::Device) -> Result<LevelMe
         .spawn(move || {
             let config = match device.default_input_config() {
                 Ok(c) => c,
-                Err(_) => return,
+                Err(err) => {
+                    log::warn!("level meter: default_input_config: {err}");
+                    return;
+                }
             };
+            let channels = config.channels();
+            let rate = config.sample_rate().0;
             let peak = Arc::new(Mutex::new(0.0f32));
             let peak_cb = Arc::clone(&peak);
-            let err_fn = |e| log::warn!("level meter: {e}");
+            let err_fn = |e| log::warn!("level meter stream error: {e}");
             let stream = match device.build_input_stream(
                 &config.clone().into(),
                 move |data: &[f32], _| {
@@ -157,11 +169,18 @@ pub fn start_level_meter(app: AppHandle, device: cpal::Device) -> Result<LevelMe
                 None,
             ) {
                 Ok(s) => s,
-                Err(_) => return,
+                Err(err) => {
+                    log::warn!("level meter: build_input_stream: {err}");
+                    return;
+                }
             };
-            if stream.play().is_err() {
+            if let Err(err) = stream.play() {
+                log::warn!("level meter: play: {err}");
                 return;
             }
+            log::info!(
+                "level meter: stream playing device={device_name:?} channels={channels} rate={rate}"
+            );
             while !stop_flag.load(std::sync::atomic::Ordering::SeqCst) {
                 let level = peak.lock().map(|g| *g).unwrap_or(0.0);
                 let _ = app.emit("input-level", level);
@@ -169,6 +188,7 @@ pub fn start_level_meter(app: AppHandle, device: cpal::Device) -> Result<LevelMe
             }
             let _ = stream.pause();
             drop(stream);
+            log::info!("level meter: stream closed device={device_name:?}");
         })
         .map_err(|e| e.to_string())?;
     Ok(LevelMeterHandle {
