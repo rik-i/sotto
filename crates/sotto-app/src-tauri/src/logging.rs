@@ -45,6 +45,63 @@ pub fn log_status_transition(from: Option<crate::StatusState>, to: crate::Status
     log::info!("status {:?} -> {:?}", from, to);
 }
 
+/// One-line startup banner: version, platform, executable and app data paths.
+pub fn log_startup_banner() {
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "?".to_owned());
+    let app_dir = paths::app_data_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "?".to_owned());
+    log::info!(
+        "sotto {} starting: platform={} profile={} exe={} app_dir={}",
+        env!("CARGO_PKG_VERSION"),
+        platform_description(),
+        if cfg!(debug_assertions) { "debug" } else { "release" },
+        exe,
+        app_dir,
+    );
+}
+
+fn platform_description() -> String {
+    let base = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
+    #[cfg(target_os = "windows")]
+    return base + &windows_version_suffix();
+    #[cfg(not(target_os = "windows"))]
+    base
+}
+
+#[cfg(target_os = "windows")]
+fn windows_version_suffix() -> String {
+    #[repr(C)]
+    struct OsVersionInfoW {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform_id: u32,
+        csd: [u16; 128],
+    }
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn RtlGetVersion(info: *mut OsVersionInfoW) -> i32;
+    }
+    let mut info = OsVersionInfoW {
+        size: std::mem::size_of::<OsVersionInfoW>() as u32,
+        major: 0,
+        minor: 0,
+        build: 0,
+        platform_id: 0,
+        csd: [0; 128],
+    };
+    let status = unsafe { RtlGetVersion(&mut info) };
+    if status == 0 {
+        format!(" win={}.{}.{}", info.major, info.minor, info.build)
+    } else {
+        String::new()
+    }
+}
+
 #[tauri::command]
 pub fn open_logs_folder(app: AppHandle) -> Result<(), String> {
     let dir = paths::logs_dir().ok_or_else(|| "logs path unavailable".to_owned())?;

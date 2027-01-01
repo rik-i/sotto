@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{BOOL, CloseHandle, GetLastError, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_ELEVATION,
     TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenElevation, TokenIntegrityLevel,
@@ -16,8 +16,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsWindow,
-    SendMessageW, SetForegroundWindow, GUITHREADINFO, WM_PASTE,
+    EnumChildWindows, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo,
+    GetWindowThreadProcessId, IsWindow, SendMessageW, SetForegroundWindow, GUITHREADINFO, WM_PASTE,
 };
 
 static PASTE_TARGET_HWND: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
@@ -64,6 +64,11 @@ pub fn send_ctrl_v() -> bool {
         // SendInput delivers to the foreground window's input queue, so only
         // inject when the foreground is not one of our own windows.
         if fg == target || !is_own_window(fg) {
+            if send_ctrl_v_input().0 == 4 {
+                return true;
+            }
+            // One retry: input can be transiently blocked by another thread.
+            thread::sleep(Duration::from_millis(60));
             let (sent_count, err) = send_ctrl_v_input();
             if sent_count == 4 {
                 return true;
@@ -212,18 +217,56 @@ fn wm_paste_fallback(target: HWND) {
             cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
             ..Default::default()
         };
-        let focus = if GetGUIThreadInfo(thread_id, &mut info).is_ok() && !info.hwndFocus.0.is_null()
+        let focused = if GetGUIThreadInfo(thread_id, &mut info).is_ok()
+            && !info.hwndFocus.0.is_null()
         {
-            info.hwndFocus
+            Some(info.hwndFocus)
         } else {
-            target
+            None
         };
-        let _ = SendMessageW(focus, WM_PASTE, WPARAM(0), LPARAM(0));
+        let children = child_windows(target);
+        let child_classes: Vec<String> = children
+            .iter()
+            .map(|(h, c)| format!("{c}@{:x}", h.0 as usize))
+            .collect();
+        // Chromium renders page content in this child; the top-level frame
+        // window ignores WM_PASTE.
+        let render_child = children
+            .iter()
+            .find(|(_, class)| class.eq_ignore_ascii_case("Chrome_RenderWidgetHostHWND"))
+            .map(|(h, _)| *h);
+        let paste_target = render_child.or(focused).unwrap_or(target);
+        let _ = SendMessageW(paste_target, WM_PASTE, WPARAM(0), LPARAM(0));
         log::info!(
-            "paste: WM_PASTE sent to {}",
-            hwnd_desc(focus)
+            "paste: WM_PASTE sent to {} focused={:?} children={child_classes:?}",
+            hwnd_desc(paste_target),
+            focused.map(hwnd_desc)
         );
     }
+}
+
+fn child_windows(parent: HWND) -> Vec<(HWND, String)> {
+    unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let list = unsafe { &mut *(lparam.0 as *mut Vec<(HWND, String)>) };
+        let mut buf = [0u16; 128];
+        let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+        let class = if len > 0 {
+            String::from_utf16_lossy(&buf[..len as usize])
+        } else {
+            "?".to_owned()
+        };
+        list.push((hwnd, class));
+        BOOL(1)
+    }
+    let mut list: Vec<(HWND, String)> = Vec::new();
+    unsafe {
+        let _ = EnumChildWindows(
+            parent,
+            Some(collect),
+            LPARAM(&mut list as *mut _ as isize),
+        );
+    }
+    list
 }
 
 fn hwnd_desc(hwnd: HWND) -> String {

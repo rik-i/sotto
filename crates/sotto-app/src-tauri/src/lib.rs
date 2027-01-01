@@ -500,6 +500,7 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
             open_microphone_settings
         ])
         .setup(move |app| {
+            crate::logging::log_startup_banner();
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
