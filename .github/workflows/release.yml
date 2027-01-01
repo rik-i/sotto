@@ -29,26 +29,6 @@ jobs:
           workspaces: ". -> target"
           cache-on-failure: true
 
-      - name: Build unbundled Windows binary (for portable zip)
-        if: matrix.platform == 'windows-latest'
-        uses: tauri-apps/tauri-action@v0
-        with:
-          projectPath: crates/sotto-app/src-tauri
-          args: --no-bundle
-
-      - name: Snapshot portable release files
-        if: matrix.platform == 'windows-latest'
-        shell: pwsh
-        run: |
-          $src = Join-Path $env:GITHUB_WORKSPACE 'target/release'
-          if (-not (Test-Path (Join-Path $src 'sotto.exe'))) {
-            $src = Join-Path $env:GITHUB_WORKSPACE 'crates/sotto-app/src-tauri/target/release'
-          }
-          $dest = Join-Path $env:RUNNER_TEMP 'sotto-portable-release'
-          New-Item -ItemType Directory -Path $dest -Force | Out-Null
-          Copy-Item -LiteralPath (Join-Path $src 'sotto.exe') -Destination $dest -Force
-          Get-ChildItem -LiteralPath $src -Filter '*.dll' | Copy-Item -Destination $dest -Force
-
       - name: Install Linux dependencies
         if: matrix.platform == 'ubuntu-22.04'
         run: |
@@ -84,12 +64,10 @@ jobs:
         run: |
           $ver = '${{ steps.build-tauri.outputs.appVersion }}'
           $root = $env:GITHUB_WORKSPACE
-          $releaseDir = Join-Path $env:RUNNER_TEMP 'sotto-portable-release'
+          # tauri build already produced target/release/sotto.exe next to the bundles
+          $releaseDir = Join-Path $root 'target/release'
           if (-not (Test-Path (Join-Path $releaseDir 'sotto.exe'))) {
-            $releaseDir = Join-Path $root 'target/release'
-            if (-not (Test-Path (Join-Path $releaseDir 'sotto.exe'))) {
-              $releaseDir = Join-Path $root 'crates/sotto-app/src-tauri/target/release'
-            }
+            $releaseDir = Join-Path $root 'crates/sotto-app/src-tauri/target/release'
           }
           $zip = Join-Path $root "Sotto_${ver}_x64-portable.zip"
           & (Join-Path $root 'scripts/package-windows-portable.ps1') -ReleaseDir $releaseDir -Destination $zip
