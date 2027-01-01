@@ -815,7 +815,7 @@ fn finish_paste(
 }
 
 fn open_mic(
-    app: &AppHandle,
+    #[allow(unused_variables)] app: &AppHandle,
     rt_tx: Sender<RtCommand>,
     overlay_tx: Sender<Vec<f32>>,
     mic_err_tx: Sender<()>,
