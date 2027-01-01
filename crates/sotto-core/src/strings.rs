@@ -142,6 +142,7 @@ pub const EN: &[(&str, &str)] = &[
     ("settings.reset", "Reset settings"),
     ("settings.reset.button", "Reset"),
     ("settings.reset.confirm", "Click again to confirm"),
+    ("settings.reset.confirm_short", "Sure?"),
     (
         "settings.input_device.fallback",
         "The selected microphone is unavailable; using the system default.",
@@ -351,6 +352,7 @@ pub const RU: &[(&str, &str)] = &[
     ("settings.reset", "Сбросить настройки"),
     ("settings.reset.button", "Сбросить"),
     ("settings.reset.confirm", "Нажмите ещё раз для подтверждения"),
+    ("settings.reset.confirm_short", "Точно?"),
     (
         "settings.input_device.fallback",
         "Выбранный микрофон недоступен; используется системный по умолчанию.",

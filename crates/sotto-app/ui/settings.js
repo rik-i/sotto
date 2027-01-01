@@ -25,16 +25,16 @@ function applyCatalogLabels(c) {
   document.getElementById("label-language").textContent = c["settings.language"];
   document.getElementById("label-ui-language").textContent = c["settings.ui_language"];
   document.getElementById("label-theme").textContent = c["settings.theme"];
-  document.getElementById("label-github").textContent = c["settings.github"];
-  document.getElementById("btn-github").textContent = c["settings.open_github"];
+  document.getElementById("btn-github-label").textContent = c["settings.github"];
+  document.getElementById("btn-open-logs").title = c["settings.open_logs"];
+  document.getElementById("btn-open-logs-label").textContent = c["settings.logs"];
+  document.getElementById("btn-reset").title = c["settings.reset"];
+  document.getElementById("btn-reset-label").textContent = c["settings.reset.button"];
+  document.getElementById("btn-github").title = c["settings.open_github"];
   document.getElementById("label-append-space").textContent = c["settings.append_space"];
   document.getElementById("label-sound-feedback").textContent = c["settings.sound_feedback"];
   document.getElementById("label-overlay-enabled").textContent = c["settings.overlay_enabled"];
   document.getElementById("label-autostart").textContent = c["settings.autostart"];
-  document.getElementById("label-logs").textContent = c["settings.logs"];
-  document.getElementById("btn-open-logs").textContent = c["settings.open_logs"];
-  document.getElementById("label-reset").textContent = c["settings.reset"];
-  document.getElementById("btn-reset").textContent = c["settings.reset.button"];
   const refreshBtn = document.getElementById("btn-refresh-devices");
   refreshBtn.title = c["settings.input_device.refresh"];
   refreshBtn.setAttribute("aria-label", c["settings.input_device.refresh"]);
@@ -507,7 +507,8 @@ function disarmReset() {
   }
   const btn = document.getElementById("btn-reset");
   btn.classList.remove("danger");
-  btn.textContent = catalogCache["settings.reset.button"] ?? "";
+  document.getElementById("btn-reset-label").textContent =
+    catalogCache["settings.reset.button"] ?? "";
 }
 
 document.getElementById("btn-reset").addEventListener("click", async () => {
@@ -515,7 +516,8 @@ document.getElementById("btn-reset").addEventListener("click", async () => {
   if (!resetArmed) {
     resetArmed = true;
     btn.classList.add("danger");
-    btn.textContent = catalogCache["settings.reset.confirm"] ?? "";
+    document.getElementById("btn-reset-label").textContent =
+      catalogCache["settings.reset.confirm_short"] ?? "";
     resetTimer = setTimeout(disarmReset, 4000);
     return;
   }
