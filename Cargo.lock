@@ -3920,7 +3920,7 @@ dependencies = [
 
 [[package]]
 name = "sotto-app"
-version = "0.3.22"
+version = "0.3.23"
 dependencies = [
  "arboard",
  "ashpd",
@@ -3954,14 +3954,14 @@ dependencies = [
 
 [[package]]
 name = "sotto-cli"
-version = "0.3.22"
+version = "0.3.23"
 dependencies = [
  "sotto-core",
 ]
 
 [[package]]
 name = "sotto-core"
-version = "0.3.22"
+version = "0.3.23"
 dependencies = [
  "flate2",
  "serde",
