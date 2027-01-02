@@ -34,7 +34,7 @@ cargo tauri build --bundles deb
 
 Ключ подписи обязателен, потому что включён `createUpdaterArtifacts`; `--bundles deb` избавляет от AppImage/RPM-инструментов. Пакет появится в `target/release/bundle/deb/`. Плагин обновлений умеет ставить `.deb` (через `pkexec`, затем zenity/kdialog, затем `sudo`); если повышение прав недоступно, в настройках остаётся кнопка «Скачать вручную».
 
-**Astra Linux:** для `.deb` нужен `libwebkit2gtk-4.1-0` на целевой машине. Astra на базе Debian 12 подходит; в Astra 1.7 (Debian 10) есть только WebKitGTK 4.0 — собирать там можно, только если пакет 4.1 есть в её репозиториях или бэкпортирован. Подробнее — `.scratch/linux-deb-astra/spec.md`.
+**Astra Linux:** для `.deb` нужен `libwebkit2gtk-4.1-0` на целевой машине. Astra на базе Debian 12 подходит; в Astra 1.7 (Debian 10) есть только WebKitGTK 4.0 — собирать там можно, только если пакет 4.1 есть в её репозиториях или бэкпортирован. Подробнее — [Сборка для Astra Linux 1.7](astra-build.md).
 
 На **X11**: глобальные шорткаты через `global-hotkey`, paste через `xclip`/`xsel` и in-process XTest **Shift+Insert**, снимок/восстановление clipboard и primary selection. Голый **Escape** захватывается на время записи; при неудачном grab — Esc только в настройках. Autostart — `~/.config/autostart/*.desktop`.
 

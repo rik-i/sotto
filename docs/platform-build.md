@@ -34,7 +34,7 @@ cargo tauri build --bundles deb
 
 The signing key is required because `createUpdaterArtifacts` is enabled; `--bundles deb` avoids AppImage/RPM tooling. The package lands in `target/release/bundle/deb/`. The updater plugin can install `.deb` updates (via `pkexec`, then zenity/kdialog, then `sudo`); if privilege escalation is blocked, the settings window offers **Download manually**.
 
-**Astra Linux:** `.deb` requires `libwebkit2gtk-4.1-0` on the target. Astra on a Debian 12 base works; Astra 1.7 (Debian 10) has only WebKitGTK 4.0, so build there only if the 4.1 package is available in its repositories or backported. See `.scratch/linux-deb-astra/spec.md`.
+**Astra Linux:** `.deb` requires `libwebkit2gtk-4.1-0` on the target. Astra on a Debian 12 base works; Astra 1.7 (Debian 10) has only WebKitGTK 4.0, so build there only if the 4.1 package is available in its repositories or backported. See [Building for Astra Linux 1.7](astra-build.md).
 
 On **X11**, global hotkeys use `global-hotkey`, paste uses `xclip`/`xsel` plus in-process XTest Shift+Insert, with clipboard and primary-selection snapshot/restore. Bare **Escape** is grabbed for the recording duration; grab failure falls back to settings-local Esc. Autostart writes `~/.config/autostart/*.desktop`.
 
