@@ -823,6 +823,27 @@ button.secondary.danger:hover {
   color: var(--danger);
 }
 
+.update-progress {
+  height: 0.45rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.update-progress-bar {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+
+.update-actions {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
 .level-bar {
   height: 100%;
   width: 100%;
@@ -857,4 +878,62 @@ button.secondary.danger:hover {
   50% {
     opacity: 0.4;
   }
+}
+
+.language-download {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0 0 0.55rem;
+}
+
+.language-download-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.82rem;
+}
+
+.language-download-title {
+  font-weight: 600;
+}
+
+.language-download-percent {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.language-download-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.language-download-bar {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: var(--accent);
+  transition: transform 120ms linear;
+}
+
+.language-download-hint {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.language-download-hint:empty {
+  display: none;
+}
+
+.language-download.error .language-download-title {
+  color: var(--danger);
+}
+
+.language-download.error .language-download-track {
+  display: none;
 }

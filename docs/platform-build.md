@@ -18,14 +18,23 @@ The tray app uses `global-hotkey` with defaults **Ctrl+Shift+Space** (PTT) and *
 
 ## Linux / X11
 
+Tauri 2 links against WebKitGTK **4.1**, so the build host needs Debian 12 (bookworm) or Ubuntu 22.04+ (or an Astra Linux release based on them). Build on the oldest base you plan to support: a binary built on a newer glibc will not start on an older one.
+
 ```sh
 # deps (Debian/Ubuntu-ish)
-sudo apt install libayatana-appindicator3-dev librsvg2-dev patchelf \
-  libasound2-dev xclip   # xclip or xsel required for paste
+sudo apt install build-essential curl wget file libssl-dev libgtk-3-dev \
+  libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+  patchelf libasound2-dev xclip   # xclip or xsel required for paste
 
 cd crates/sotto-app/src-tauri
-cargo tauri build
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ../../../.updater/sotto-updater.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="<key password or empty>"
+cargo tauri build --bundles deb
 ```
+
+The signing key is required because `createUpdaterArtifacts` is enabled; `--bundles deb` avoids AppImage/RPM tooling. The package lands in `target/release/bundle/deb/`. The updater plugin can install `.deb` updates (via `pkexec`, then zenity/kdialog, then `sudo`); if privilege escalation is blocked, the settings window offers **Download manually**.
+
+**Astra Linux:** `.deb` requires `libwebkit2gtk-4.1-0` on the target. Astra on a Debian 12 base works; Astra 1.7 (Debian 10) has only WebKitGTK 4.0, so build there only if the 4.1 package is available in its repositories or backported. See `.scratch/linux-deb-astra/spec.md`.
 
 On **X11**, global hotkeys use `global-hotkey`, paste uses `xclip`/`xsel` plus in-process XTest Shift+Insert, with clipboard and primary-selection snapshot/restore. Bare **Escape** is grabbed for the recording duration; grab failure falls back to settings-local Esc. Autostart writes `~/.config/autostart/*.desktop`.
 

@@ -2,7 +2,7 @@
 
 [Русский](ru/overview.md)
 
-Tray app for local dictation on the TinyASR `en-ru-uk` pack. Models download on first launch; recognition stays on-device afterward. The transcript is pasted into whichever window had focus when paste runs.
+Tray app for local dictation on TinyASR language packs. The `en-ru-uk` pack and the VAD/LID models download on first launch; other language packs are downloaded on demand from Settings or the tray Language menu, and recognition stays on-device. The transcript is pasted into whichever window had focus when paste runs.
 
 ## Usage
 
@@ -10,15 +10,15 @@ Tray app for local dictation on the TinyASR `en-ru-uk` pack. Models download on 
 2. **Push-to-talk** default **Ctrl+Shift+Space**: hold to record, release to stop and paste.
 3. **Toggle** default **Ctrl+Option+Space** on macOS, **Ctrl+Alt+Space** on Windows/Linux: press to start, press again to stop and paste.
 4. **Esc** during recording cancels without paste (global where the OS allows; on Wayland use tray cancel, focused settings, or `sotto --cancel`).
-5. Recognition language and shortcuts live in settings; UI language is English or Russian.
+5. Recognition language (any catalog language or automatic detection) and shortcuts live in settings; UI language is English or Russian. Automatic detection uses TinyLID; if the detected language's pack is not installed, the status window explains how to download it and nothing is recognized.
 
 ## Windows and tray
 
 - **Status** — phase (model load, recording, transcribing, pasting, error), partial text, notices (Wayland, local Esc, etc.).
-- **Settings** — tabs: General (recognition and interface language, append space, sounds, overlay, autostart, logs folder), Dictation (microphone with a level meter, test dictation), Shortcuts.
-- **Tray** — status, settings, recognition language submenu, toggle, cancel, paste last transcript, quit.
+- **Settings** — tabs: General (recognition and interface language, append space, sounds, overlay, autostart, log transcript switch, logs/reset/GitHub buttons, updates with progress bar and manual download fallback), Dictation (microphone with a level meter, test dictation), Shortcuts. On macOS missing microphone/Accessibility permissions are shown in General with buttons to open System Settings; on Linux a missing `xclip`/`xsel` (or `wtype`/`ydotool`) is shown under the microphone selector.
+- **Tray** — status, settings, recognition language submenu (Automatic detection, Recent, All languages; uninstalled packs are marked and downloaded on selection), toggle, cancel, paste last transcript, quit.
 
-Tray glyph: template idle, teal while recording, red on error.
+Tray glyph: teal at rest, amber while recording/transcribing/pasting, red on error.
 
 ## Overlay
 
@@ -56,7 +56,11 @@ Settings toggle: macOS login item (SMAppService), Windows registry Run, Linux `~
 
 ## Logs
 
-Under app data `logs/` (button in settings). Entries carry microsecond timestamps and per-stage timings (microphone open, first partial, recognition finish, paste). Logs never contain audio; the final transcript text is logged for each dictation.
+Under app data `logs/` (button in settings). Entries carry microsecond timestamps and per-stage timings (microphone open, first partial, recognition finish, paste). Logs never contain audio. The final transcript text is logged only while **Write dictation text to the log** is on (default); with it off only lengths and language are recorded. Logs rotate automatically: up to 5 files of 2 MB each.
+
+## Updates
+
+Settings → General → Updates checks the latest GitHub release, shows a progress bar while downloading, verifies the minisign signature and installs the update (NSIS on Windows, app bundle on macOS, `.deb` on Linux). Errors are localized by kind (network, signature, administrator rights); a **Download manually** button opens the release page as a fallback.
 
 ## Build and manual check
 

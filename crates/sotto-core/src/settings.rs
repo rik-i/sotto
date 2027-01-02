@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::language::LanguageMode;
+use crate::language::{Language, LanguageMode};
 use crate::paths;
 use crate::shortcut::{self, Shortcut, ShortcutRole};
 
@@ -82,8 +82,10 @@ impl fmt::Display for Theme {
 /// Everything the app persists between launches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
-    /// Recognition language setting: `ru`, `en`, `uk`, or `auto`.
+    /// Recognition language setting: a language code from the catalog, or `auto`.
     pub language: LanguageMode,
+    /// Recently used recognition languages, most recent first (at most [`RECENT_LANGUAGES_MAX`]).
+    pub recent_languages: Vec<String>,
     /// Interface language: `en` or `ru`.
     pub ui_language: UiLanguage,
     /// UI colour theme: `system`, `light`, or `dark`.
@@ -96,12 +98,15 @@ pub struct Settings {
     pub sound_feedback: bool,
     pub overlay_enabled: bool,
     pub append_space: bool,
+    /// Whether the final transcript text is written to the log (lengths are always logged).
+    pub log_transcript: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
             language: LanguageMode::DEFAULT,
+            recent_languages: Vec::new(),
             ui_language: UiLanguage::DEFAULT,
             theme: Theme::DEFAULT,
             push_to_talk_shortcut: shortcut::default_push_to_talk(),
@@ -111,6 +116,7 @@ impl Default for Settings {
             sound_feedback: true,
             overlay_enabled: true,
             append_space: false,
+            log_transcript: true,
         }
     }
 }
@@ -158,6 +164,8 @@ impl Settings {
             .and_then(|s| LanguageMode::parse(s).ok())
             .unwrap_or(defaults.language);
 
+        let recent_languages = parse_recent_languages(get("recent_languages"));
+
         let ui_language = get("ui_language")
             .and_then(Value::as_str)
             .and_then(UiLanguage::parse)
@@ -194,6 +202,7 @@ impl Settings {
 
         Settings {
             language,
+            recent_languages,
             ui_language,
             theme,
             push_to_talk_shortcut,
@@ -203,6 +212,7 @@ impl Settings {
             sound_feedback: bool_or("sound_feedback", defaults.sound_feedback),
             overlay_enabled: bool_or("overlay_enabled", defaults.overlay_enabled),
             append_space: bool_or("append_space", defaults.append_space),
+            log_transcript: bool_or("log_transcript", defaults.log_transcript),
         }
     }
 
@@ -218,6 +228,10 @@ impl Settings {
     pub fn to_json_value(&self) -> Value {
         let mut object = Map::new();
         object.insert("language".into(), Value::String(self.language.to_string()));
+        object.insert(
+            "recent_languages".into(),
+            Value::Array(self.recent_languages.iter().cloned().map(Value::String).collect()),
+        );
         object.insert("ui_language".into(), Value::String(self.ui_language.to_string()));
         object.insert("theme".into(), Value::String(self.theme.to_string()));
         object.insert(
@@ -235,13 +249,54 @@ impl Settings {
         object.insert("sound_feedback".into(), Value::Bool(self.sound_feedback));
         object.insert("overlay_enabled".into(), Value::Bool(self.overlay_enabled));
         object.insert("append_space".into(), Value::Bool(self.append_space));
+        object.insert("log_transcript".into(), Value::Bool(self.log_transcript));
         Value::Object(object)
+    }
+
+    /// Moves `language` to the front of the recent list, trimming it to the limit.
+    pub fn remember_language(&mut self, language: Language) {
+        let code = language.code().to_owned();
+        self.recent_languages.retain(|c| c != &code);
+        self.recent_languages.insert(0, code);
+        self.recent_languages.truncate(RECENT_LANGUAGES_MAX);
+    }
+
+    /// The recent languages that still exist in the catalog.
+    pub fn recent_language_list(&self) -> Vec<Language> {
+        self.recent_languages
+            .iter()
+            .filter_map(|code| Language::from_code(code))
+            .collect()
     }
 
     /// The settings as pretty JSON text.
     pub fn to_json_string(&self) -> String {
         serde_json::to_string_pretty(&self.to_json_value()).expect("settings serialize to JSON")
     }
+}
+
+/// How many recent recognition languages the settings keep.
+pub const RECENT_LANGUAGES_MAX: usize = 5;
+
+/// Reads the recent language list: known fixed language codes only, no duplicates, in order.
+fn parse_recent_languages(value: Option<&Value>) -> Vec<String> {
+    let mut recent: Vec<String> = Vec::new();
+    let Some(items) = value.and_then(Value::as_array) else {
+        return recent;
+    };
+    for item in items {
+        let Some(code) = item.as_str() else { continue };
+        let Some(language) = Language::from_code(code) else { continue };
+        let code = language.code().to_owned();
+        if recent.contains(&code) {
+            continue;
+        }
+        recent.push(code);
+        if recent.len() == RECENT_LANGUAGES_MAX {
+            break;
+        }
+    }
+    recent
 }
 
 fn parse_shortcut(value: Option<&Value>, role: ShortcutRole, default: Shortcut) -> Shortcut {
@@ -324,7 +379,7 @@ mod tests {
     #[test]
     fn defaults_match_the_documented_values() {
         let s = Settings::default();
-        assert_eq!(s.language, LanguageMode::Fixed(Language::Ru));
+        assert_eq!(s.language, LanguageMode::Fixed(Language::RU));
         assert_eq!(s.ui_language, UiLanguage::En);
         assert_eq!(s.theme, Theme::System);
         assert_eq!(s.push_to_talk_shortcut.to_string(), "Ctrl+Shift+Space");
@@ -339,6 +394,7 @@ mod tests {
         assert!(s.sound_feedback);
         assert!(s.overlay_enabled);
         assert!(!s.append_space);
+        assert!(s.log_transcript);
     }
 
     #[test]
@@ -352,13 +408,14 @@ mod tests {
 
     #[test]
     fn language_accepts_the_four_values_and_falls_back_to_russian() {
-        assert_eq!(parse(json!({"language": "ru"})).language, LanguageMode::Fixed(Language::Ru));
-        assert_eq!(parse(json!({"language": "en"})).language, LanguageMode::Fixed(Language::En));
-        assert_eq!(parse(json!({"language": "uk"})).language, LanguageMode::Fixed(Language::Uk));
+        assert_eq!(parse(json!({"language": "ru"})).language, LanguageMode::Fixed(Language::RU));
+        assert_eq!(parse(json!({"language": "en"})).language, LanguageMode::Fixed(Language::EN));
+        assert_eq!(parse(json!({"language": "uk"})).language, LanguageMode::Fixed(Language::UK));
         assert_eq!(parse(json!({"language": "auto"})).language, LanguageMode::Auto);
 
-        for bad in [json!({"language": "en,ru"}), json!({"language": "en+ru"}), json!({"language": "de"}), json!({"language": 7}), json!({"language": null}), json!({})] {
-            assert_eq!(parse(bad).language, LanguageMode::Fixed(Language::Ru));
+        assert_eq!(parse(json!({"language": "de"})).language, LanguageMode::Fixed(Language::DE));
+        for bad in [json!({"language": "en,ru"}), json!({"language": "en+ru"}), json!({"language": "xx"}), json!({"language": 7}), json!({"language": null}), json!({})] {
+            assert_eq!(parse(bad).language, LanguageMode::Fixed(Language::RU));
         }
     }
 
@@ -384,11 +441,11 @@ mod tests {
     #[test]
     fn recognition_language_and_ui_language_are_independent() {
         let s = parse(json!({"language": "en", "ui_language": "ru"}));
-        assert_eq!(s.language, LanguageMode::Fixed(Language::En));
+        assert_eq!(s.language, LanguageMode::Fixed(Language::EN));
         assert_eq!(s.ui_language, UiLanguage::Ru);
 
         let s = parse(json!({"language": "ru", "ui_language": "en"}));
-        assert_eq!(s.language, LanguageMode::Fixed(Language::Ru));
+        assert_eq!(s.language, LanguageMode::Fixed(Language::RU));
         assert_eq!(s.ui_language, UiLanguage::En);
     }
 
@@ -496,6 +553,7 @@ mod tests {
     fn json_round_trip_keeps_every_field() {
         let settings = Settings {
             language: LanguageMode::Auto,
+            recent_languages: vec!["de".into(), "ru".into()],
             ui_language: UiLanguage::Ru,
             theme: Theme::Dark,
             push_to_talk_shortcut: Shortcut::parse("Right Ctrl").unwrap(),
@@ -505,10 +563,12 @@ mod tests {
             sound_feedback: false,
             overlay_enabled: false,
             append_space: true,
+            log_transcript: false,
         };
         let value = settings.to_json_value();
         for key in [
             "language",
+            "recent_languages",
             "ui_language",
             "theme",
             "push_to_talk_shortcut",
@@ -518,6 +578,7 @@ mod tests {
             "sound_feedback",
             "overlay_enabled",
             "append_space",
+            "log_transcript",
         ] {
             assert!(value.get(key).is_some(), "missing {key}");
         }
@@ -569,5 +630,37 @@ mod tests {
         assert_eq!(store.load(), changed);
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn recent_languages_keep_known_codes_in_order_without_duplicates() {
+        let s = parse(json!({"recent_languages": ["de", "ru", "xx", "de", 7, "auto", "fr", "en", "uk", "it"]}));
+        assert_eq!(s.recent_languages, vec!["de", "ru", "fr", "en", "uk"]);
+        for missing in [json!({}), json!({"recent_languages": "de"}), json!({"recent_languages": null})] {
+            assert_eq!(parse(missing).recent_languages, Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn remember_language_moves_it_to_the_front_and_caps_the_list() {
+        let mut s = Settings::default();
+        for lang in [Language::RU, Language::EN, Language::UK, Language::DE, Language::FR, Language::ES] {
+            s.remember_language(lang);
+        }
+        assert_eq!(s.recent_languages, vec!["es", "fr", "de", "uk", "en"]);
+        s.remember_language(Language::DE);
+        assert_eq!(s.recent_languages, vec!["de", "es", "fr", "uk", "en"]);
+        assert_eq!(s.recent_language_list(), vec![Language::DE, Language::ES, Language::FR, Language::UK, Language::EN]);
+    }
+
+    #[test]
+    fn log_transcript_defaults_on_and_round_trips() {
+        let off = parse(json!({"log_transcript": false}));
+        assert!(!off.log_transcript);
+        assert_eq!(off.to_json_value()["log_transcript"], json!(false));
+        let text = off.to_json_string();
+        assert!(!Settings::from_json_str(&text).log_transcript);
+        assert!(parse(json!({"log_transcript": "no"})).log_transcript);
+        assert!(parse(json!({})).log_transcript);
     }
 }

@@ -17,8 +17,8 @@ runs on-device after the models are downloaded on first launch.
   transcript, quit.
 - Clipboard snapshot/restore around paste, sound cues, notifications, autostart, logs,
   single-instance CLI (`--toggle`, `--cancel`, `--paste-last`, `--autostart`).
-- Recognition languages: Russian, English, Ukrainian, or automatic; UI language: English
-  or Russian.
+- Recognition languages: any TinyASR language pack (94 language codes in all), or automatic
+  detection; UI language: English or Russian.
 
 Product overview: [docs/overview.md](docs/overview.md) · [docs/ru/overview.md](docs/ru/overview.md).
 
@@ -61,8 +61,10 @@ Speech recognition uses the TinyASR library and models pinned to one mainline co
   `https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/`:
 
 The app and `sotto-core` read the same table from [`models/manifest.json`](models/manifest.json).
+`files` lists the core models downloaded on first launch; `packs` lists every other TinyASR
+language pack (`*.tzf`) with its size and SHA-256.
 
-| File | Unpacked size | Unpacked SHA-256 |
+| Core file | Unpacked size | Unpacked SHA-256 |
 |------|---------------|------------------|
 | `en-ru-uk.tzf` | 38257705 | `78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69` |
 | `silero_vad.onnx` | 2204103 | `f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31` |
@@ -77,7 +79,17 @@ The recognizer loads `en-ru-uk.tzf`, `silero_vad.onnx`, and (for automatic langu
 `tinylid.bin` from the models directory: `$SOTTO_MODEL_DIR` when set, otherwise
 `Sotto/models` inside the platform app data directory (`~/Library/Application Support` on
 macOS, `~/.local/share` on Linux, `%APPDATA%` on Windows). The app downloads and verifies
-them there on first launch.
+these core files there on first launch.
+
+The `en-ru-uk` pack is installed out of the box; the other language packs are downloaded
+lazily when a language is chosen in Settings → General → Recognition language (or from the
+tray's Language menu). Download progress is shown in Settings (and in the status window for
+tray-initiated downloads); the language switches only after the pack is downloaded and
+verified. A pack file counts as installed only when it is complete. Automatic detection uses
+`tinylid.bin` across all catalog languages; if the detected language's pack is not
+installed, Sotto shows a message pointing to the pack download instead of downloading it
+automatically. Packs are cached in memory per pack once loaded. Even with an installed pack,
+`en-ru-uk` remains the only pack present after a fresh install.
 
 ## Dev usage
 

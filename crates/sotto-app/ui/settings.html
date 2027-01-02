@@ -49,6 +49,17 @@
               <span class="setting-label" id="label-language"></span>
               <select id="language"></select>
             </label>
+            <div id="language-download" class="language-download" hidden>
+              <div class="language-download-head">
+                <span id="language-download-title" class="language-download-title"></span>
+                <span id="language-download-percent" class="language-download-percent"></span>
+              </div>
+              <div class="language-download-track">
+                <div id="language-download-bar" class="language-download-bar"></div>
+              </div>
+              <p id="language-download-size" class="language-download-hint"></p>
+              <p id="language-download-hint" class="language-download-hint"></p>
+            </div>
             <label class="setting">
               <span class="setting-label" id="label-ui-language"></span>
               <select id="ui-language"></select>
@@ -84,6 +95,11 @@
               <span class="setting-label" id="label-autostart"></span>
               <input type="checkbox" id="autostart" class="switch" />
             </label>
+            <label class="setting">
+              <span class="setting-label" id="label-log-transcript"></span>
+              <input type="checkbox" id="log-transcript" class="switch" />
+            </label>
+            <p id="log-transcript-hint" class="notice"></p>
           </div>
 
           <div class="card card-pad">
@@ -93,6 +109,14 @@
                 <path d="M12 11v5M12 7.5h.01" />
               </svg>
               <h2 class="section-title" id="label-section-app"></h2>
+            </div>
+            <div id="perm-accessibility-row" class="setting" hidden>
+              <span class="setting-label" id="perm-accessibility-label"></span>
+              <button type="button" id="btn-perm-accessibility" class="secondary small"></button>
+            </div>
+            <div id="perm-microphone-row" class="setting" hidden>
+              <span class="setting-label" id="perm-microphone-label"></span>
+              <button type="button" id="btn-perm-microphone" class="secondary small"></button>
             </div>
             <div class="app-actions">
               <button type="button" id="btn-open-logs" class="secondary small">
@@ -124,7 +148,13 @@
               <h2 class="section-title" id="label-updates"></h2>
             </div>
             <p id="update-status" class="notice"></p>
-            <button type="button" id="btn-update" class="secondary small"></button>
+            <div id="update-progress" class="update-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
+              <div id="update-progress-bar" class="update-progress-bar"></div>
+            </div>
+            <div class="update-actions">
+              <button type="button" id="btn-update" class="secondary small"></button>
+              <button type="button" id="btn-update-manual" class="secondary small" hidden></button>
+            </div>
           </div>
         </section>
 
@@ -149,6 +179,7 @@
               </button>
             </div>
             <p id="input-device-note" class="notice" hidden></p>
+            <p id="paste-tools-note" class="notice" hidden></p>
           </section>
 
           <section class="card card-pad test-dictation">

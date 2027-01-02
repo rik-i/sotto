@@ -31,7 +31,11 @@ pub struct ModelManifest {
     pub base_url: String,
     #[serde(default)]
     pub transport: ModelTransport,
+    /// Files every install needs before the first dictation (base pack, VAD, LID).
     pub files: Vec<ModelFileEntry>,
+    /// Language packs downloaded on demand when their language is chosen.
+    #[serde(default)]
+    pub packs: Vec<ModelFileEntry>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -56,6 +60,14 @@ impl ModelManifest {
             ModelTransport::Gzip => format!("{}.gz", entry.name),
         };
         format!("{}{}", self.base_url, leaf)
+    }
+
+    /// The manifest entry for a pack or core file name, searched in `packs` then `files`.
+    pub fn entry(&self, name: &str) -> Option<&ModelFileEntry> {
+        self.packs
+            .iter()
+            .chain(self.files.iter())
+            .find(|entry| entry.name == name)
     }
 }
 
@@ -156,6 +168,37 @@ fn report(progress: &mut impl FnMut(ModelSyncProgress), update: ModelSyncProgres
     progress(update);
 }
 
+/// True when the pack's file is present in `models_dir` with the size the manifest expects.
+///
+/// The check is a cheap metadata comparison (no hashing); the hash is verified when the
+/// pack is downloaded.
+pub fn pack_installed(models_dir: &Path, manifest: &ModelManifest, pack: &str) -> bool {
+    let Some(entry) = manifest.entry(pack) else {
+        return false;
+    };
+    fs::metadata(models_dir.join(&entry.name))
+        .map(|meta| meta.len() == entry.size)
+        .unwrap_or(false)
+}
+
+/// Downloads, verifies and installs one language pack unless it is already installed.
+///
+/// Progress is reported like [`ensure_models`], with `file_count` 1 and the pack's name.
+pub fn ensure_pack(
+    models_dir: &Path,
+    manifest: &ModelManifest,
+    pack: &str,
+    on_progress: impl FnMut(ModelSyncProgress),
+) -> Result<(), ModelSyncError> {
+    let entry = manifest.entry(pack).ok_or_else(|| {
+        ModelSyncError::Manifest(format!("language pack {pack} is not in the manifest"))
+    })?;
+    if pack_installed(models_dir, manifest, pack) {
+        return Ok(());
+    }
+    install_entries(models_dir, manifest, &[entry], "pack", on_progress)
+}
+
 /// Ensures models on disk match the manifest, downloading into a staging directory when needed,
 /// then loads the recognizer exactly once for the caller.
 pub fn ensure_models(
@@ -198,14 +241,33 @@ pub fn ensure_models_with(
         return Recognizer::load(models_dir).map_err(ModelSyncError::Load);
     }
 
+    let entries: Vec<&ModelFileEntry> = manifest.files.iter().collect();
+    install_entries(models_dir, manifest, &entries, "core", &mut on_progress)?;
+
+    report(&mut on_progress, ModelSyncProgress {
+        phase: ModelSyncPhase::Loading,
+        file_index: 0,
+        file_count: manifest.files.len(),
+        file_name: String::new(),
+        bytes_done: 0,
+        bytes_total: 0,
+    });
+    Recognizer::load(models_dir).map_err(ModelSyncError::Load)
+}
+
+/// Downloads `entries` into a staging directory, verifies them, then moves them into place.
+fn install_entries(
+    models_dir: &Path,
+    manifest: &ModelManifest,
+    entries: &[&ModelFileEntry],
+    label: &str,
+    mut on_progress: impl FnMut(ModelSyncProgress),
+) -> Result<(), ModelSyncError> {
     let staging_parent = models_dir
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| models_dir.to_owned());
-    let staging = staging_parent.join(format!(
-        "model-staging-{}",
-        std::process::id()
-    ));
+    let staging = staging_parent.join(format!("model-staging-{}-{label}", std::process::id()));
     if staging.exists() {
         let _ = fs::remove_dir_all(&staging);
     }
@@ -215,7 +277,7 @@ pub fn ensure_models_with(
     })?;
 
     let result = (|| {
-        for (index, entry) in manifest.files.iter().enumerate() {
+        for (index, entry) in entries.iter().enumerate() {
             let dest = staging.join(&entry.name);
             let url = manifest.url_for(entry);
             download_file(
@@ -227,7 +289,7 @@ pub fn ensure_models_with(
                     report(&mut on_progress, ModelSyncProgress {
                         phase: ModelSyncPhase::Downloading,
                         file_index: index,
-                        file_count: manifest.files.len(),
+                        file_count: entries.len(),
                         file_name: entry.name.clone(),
                         bytes_done: done,
                         bytes_total: total,
@@ -236,12 +298,12 @@ pub fn ensure_models_with(
             )?;
         }
 
-        for (index, entry) in manifest.files.iter().enumerate() {
+        for (index, entry) in entries.iter().enumerate() {
             let path = staging.join(&entry.name);
             report(&mut on_progress, ModelSyncProgress {
                 phase: ModelSyncPhase::Verifying,
                 file_index: index,
-                file_count: manifest.files.len(),
+                file_count: entries.len(),
                 file_name: entry.name.clone(),
                 bytes_done: 0,
                 bytes_total: entry.size,
@@ -253,7 +315,7 @@ pub fn ensure_models_with(
             path: models_dir.to_owned(),
             source,
         })?;
-        for entry in &manifest.files {
+        for entry in entries {
             let from = staging.join(&entry.name);
             let final_path = models_dir.join(&entry.name);
             let part_path = models_dir.join(format!("{}.part", entry.name));
@@ -269,16 +331,7 @@ pub fn ensure_models_with(
                 source,
             })?;
         }
-
-        report(&mut on_progress, ModelSyncProgress {
-            phase: ModelSyncPhase::Loading,
-            file_index: 0,
-            file_count: manifest.files.len(),
-            file_name: String::new(),
-            bytes_done: 0,
-            bytes_total: 0,
-        });
-        Recognizer::load(models_dir).map_err(ModelSyncError::Load)
+        Ok(())
     })();
 
     let _ = fs::remove_dir_all(&staging);
@@ -423,6 +476,7 @@ mod tests {
                 size: payload.len() as u64,
                 sha256: hash,
             }],
+            packs: Vec::new(),
         }
     }
 
@@ -444,6 +498,92 @@ mod tests {
                 crate::recognition::LID_FILE,
             ]
         );
+    }
+
+    #[test]
+    fn embedded_manifest_has_an_entry_for_every_catalog_pack() {
+        let manifest = ModelManifest::embedded();
+        let mut names: Vec<&str> = manifest
+            .packs
+            .iter()
+            .chain(manifest.files.iter())
+            .map(|f| f.name.as_str())
+            .collect();
+        let total = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), total, "duplicate manifest entries");
+
+        for lang in crate::language::Language::ALL {
+            let entry = manifest
+                .entry(lang.pack())
+                .unwrap_or_else(|| panic!("manifest has no entry for pack {}", lang.pack()));
+            assert!(entry.size > 0, "{} has no size", entry.name);
+            assert_eq!(entry.sha256.len(), 64, "{} sha256", entry.name);
+        }
+        // Every pack in the manifest belongs to at least one catalog language.
+        for entry in &manifest.packs {
+            assert!(
+                crate::language::Language::ALL.iter().any(|l| l.pack() == entry.name),
+                "pack {} is not used by the catalog",
+                entry.name
+            );
+        }
+    }
+
+    #[test]
+    fn pack_installed_checks_presence_and_size_and_ensure_pack_downloads_once() {
+        let payload = b"pack-bytes";
+        let dir = temp_dir("pack");
+        let models_dir = dir.join("models");
+        fs::create_dir_all(&models_dir).unwrap();
+
+        let hits = Arc::new(Mutex::new(0u32));
+        let hits_thread = Arc::clone(&hits);
+        let data = payload.to_vec();
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("bind");
+        let base = format!("http://{}/", server.server_addr());
+        let mut manifest = tiny_manifest(&base, payload, "de.tzf");
+        manifest.files.clear();
+        manifest.packs = vec![ModelFileEntry {
+            name: "de.tzf".to_owned(),
+            size: payload.len() as u64,
+            sha256: {
+                let mut hasher = Sha256::new();
+                hasher.update(payload);
+                hex_encode(hasher.finalize().as_slice())
+            },
+        }];
+
+        std::thread::spawn(move || {
+            for request in server.incoming_requests() {
+                *hits_thread.lock().unwrap() += 1;
+                let response = tiny_http::Response::from_data(data.clone()).with_status_code(200);
+                let _ = request.respond(response);
+            }
+        });
+
+        assert!(!pack_installed(&models_dir, &manifest, "de.tzf"));
+        ensure_pack(&models_dir, &manifest, "de.tzf", |_| {}).unwrap();
+        assert!(pack_installed(&models_dir, &manifest, "de.tzf"));
+        assert_eq!(fs::read(models_dir.join("de.tzf")).unwrap(), payload);
+        assert_eq!(*hits.lock().unwrap(), 1);
+
+        // Already installed: no second download.
+        ensure_pack(&models_dir, &manifest, "de.tzf", |_| {}).unwrap();
+        assert_eq!(*hits.lock().unwrap(), 1);
+
+        // A truncated file is not installed.
+        fs::write(models_dir.join("de.tzf"), b"de").unwrap();
+        assert!(!pack_installed(&models_dir, &manifest, "de.tzf"));
+
+        // An unknown pack name is a manifest error.
+        assert!(matches!(
+            ensure_pack(&models_dir, &manifest, "xx.tzf", |_| {}),
+            Err(ModelSyncError::Manifest(_))
+        ));
+
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

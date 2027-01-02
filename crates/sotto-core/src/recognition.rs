@@ -1,23 +1,26 @@
 //! The recognition seam: 16 kHz mono float audio and a language mode in, committed
 //! transcript text out.
 //!
-//! [`Recognizer`] loads the TinyASR `en-ru-uk` pack, Silero VAD, and (optionally) TinyLID once
-//! and is reused for every dictation. [`Recognizer::start`] opens one [`Dictation`] per
+//! [`Recognizer`] loads Silero VAD and (optionally) TinyLID once and reuses them for every
+//! dictation; TinyASR recognition packs are loaded on first use, one per language pack, and
+//! kept for later dictations. [`Recognizer::start`] opens one [`Dictation`] per
 //! dictation: audio is pushed in as it arrives, committed and partial text are reported
 //! through [`Update`]s, and [`Dictation::finish`] returns the committed transcript.
 //!
 //! A dictation is driven from one thread: the underlying TinyASR session is owned by the
 //! [`Dictation`] and borrows the loaded models.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use tinyasr::{Event, Models, Options, Session, Vad, VadState, Word};
 use tinyasr::lid;
 
 use crate::language::{Language, LanguageMode, resolve_auto_language};
 
-/// File name of the TinyASR `en-ru-uk` recognition pack.
+/// File name of the TinyASR `en-ru-uk` recognition pack (the core pack installed with the app).
 pub const ASR_FILE: &str = "en-ru-uk.tzf";
 /// File name of the Silero VAD model.
 pub const VAD_FILE: &str = "silero_vad.onnx";
@@ -50,6 +53,8 @@ const MIN_SPEECH_SAMPLES: usize = (SAMPLE_RATE as usize) / 4;
 pub enum RecognitionError {
     /// A required model file is missing from the model directory.
     MissingFile { path: PathBuf, what: &'static str },
+    /// The recognition pack of this language is not installed.
+    PackMissing(Language),
     /// A model file could not be read.
     ReadFile { path: PathBuf, source: std::io::Error },
     /// TinyASR rejected a model file or the pack does not hold the expected languages.
@@ -63,6 +68,9 @@ impl fmt::Display for RecognitionError {
         match self {
             RecognitionError::MissingFile { path, what } => {
                 write!(f, "missing {what} model file: {}", path.display())
+            }
+            RecognitionError::PackMissing(language) => {
+                write!(f, "language pack not installed: {} ({})", language.code(), language.pack())
             }
             RecognitionError::ReadFile { path, source } => {
                 write!(f, "cannot read {}: {source}", path.display())
@@ -82,42 +90,27 @@ impl std::error::Error for RecognitionError {
     }
 }
 
-/// The loaded recognizer: TinyASR models, Silero VAD for gating, and TinyLID when present.
+/// The recognizer: Silero VAD for gating, TinyLID when present, and the TinyASR packs
+/// loaded so far (one per pack file, loaded on first use and reused afterwards).
 ///
-/// Load once and reuse; every dictation gets its own session from [`Recognizer::start`].
+/// Create once and reuse; every dictation gets its own session from [`Recognizer::start`].
 pub struct Recognizer {
-    models: Models,
+    models_dir: PathBuf,
+    packs: Mutex<HashMap<&'static str, &'static Models>>,
     vad: Vad,
     lid: Option<lid::Model>,
 }
 
 impl Recognizer {
-    /// Loads the models from `models_dir` (`en-ru-uk.tzf`, `silero_vad.onnx`, and
-    /// `tinylid.bin` when present).
+    /// Loads the models from `models_dir` (`silero_vad.onnx`, and `tinylid.bin` when present).
     ///
-    /// TinyLID is required only for automatic language mode; without it automatic mode
-    /// falls back to Russian, as it does when TinyLID has no answer.
+    /// TinyASR recognition packs are loaded lazily by [`Recognizer::start`], one per pack
+    /// the chosen language belongs to. TinyLID is required only for automatic language mode;
+    /// without it automatic mode falls back to Russian, as it does when TinyLID has no answer.
     pub fn load(models_dir: &Path) -> Result<Recognizer, RecognitionError> {
-        let asr_path = models_dir.join(ASR_FILE);
-        if !asr_path.is_file() {
-            return Err(RecognitionError::MissingFile { path: asr_path, what: "recognition" });
-        }
         let vad_path = models_dir.join(VAD_FILE);
         if !vad_path.is_file() {
             return Err(RecognitionError::MissingFile { path: vad_path, what: "VAD" });
-        }
-
-        let models = Models::load_file(&asr_path, &vad_path).map_err(|e| RecognitionError::ModelLoad(e.to_owned()))?;
-
-        let langs = models.langs();
-        for lang in Language::ALL {
-            if !langs.contains(&lang.code()) {
-                return Err(RecognitionError::ModelLoad(format!(
-                    "{ASR_FILE} does not contain {}, found: {}",
-                    lang.code(),
-                    langs.join(", ")
-                )));
-            }
         }
 
         let vad_bytes = std::fs::read(&vad_path)
@@ -136,7 +129,44 @@ impl Recognizer {
             None
         };
 
-        Ok(Recognizer { models, vad, lid })
+        Ok(Recognizer {
+            models_dir: models_dir.to_path_buf(),
+            packs: Mutex::new(HashMap::new()),
+            vad,
+            lid,
+        })
+    }
+
+    /// The TinyASR models of the pack that recognizes `language`.
+    ///
+    /// Loads the pack on first use and keeps it for later dictations. A missing pack file
+    /// yields [`RecognitionError::PackMissing`]; a pack that does not offer the language's
+    /// code (or that TinyASR rejects) yields [`RecognitionError::ModelLoad`].
+    fn models_for(&self, language: Language) -> Result<&'static Models, RecognitionError> {
+        let pack = language.pack();
+        if let Some(models) = self.packs.lock().expect("packs").get(pack) {
+            return Ok(*models);
+        }
+        let pack_path = self.models_dir.join(pack);
+        if !pack_path.is_file() {
+            return Err(RecognitionError::PackMissing(language));
+        }
+        let vad_path = self.models_dir.join(VAD_FILE);
+        let models = Models::load_file(&pack_path, &vad_path)
+            .map_err(|e| RecognitionError::ModelLoad(format!("{pack}: {e}")))?;
+        let langs = models.langs();
+        if !langs.contains(&language.code()) {
+            return Err(RecognitionError::ModelLoad(format!(
+                "{pack} does not contain {}, found: {}",
+                language.code(),
+                langs.join(", ")
+            )));
+        }
+        // Packs live for the whole process: sessions borrow them, and reloading tens of
+        // megabytes on every language switch would stall dictation.
+        let leaked: &'static Models = Box::leak(Box::new(models));
+        self.packs.lock().expect("packs").insert(pack, leaked);
+        Ok(leaked)
     }
 
     /// Starts one dictation in the given language mode.
@@ -199,7 +229,8 @@ impl<'r> Dictation<'r> {
     fn start(rec: &'r Recognizer, mode: LanguageMode) -> Result<Dictation<'r>, RecognitionError> {
         let (state, resolved) = match mode {
             LanguageMode::Fixed(language) => {
-                let session = Session::new(&rec.models, language.code(), Options::default())
+                let models: &'r Models = rec.models_for(language)?;
+                let session = Session::new(models, language.code(), Options::default())
                     .map_err(RecognitionError::Session)?;
                 (State::Explicit { session }, Some(language))
             }
@@ -292,7 +323,8 @@ impl<'r> Dictation<'r> {
                     Transcript { text: String::new(), language: None }
                 } else {
                     let language = self.detect_language(&audio);
-                    let mut session = Session::new(&self.rec.models, language.code(), Options::default())
+                    let models: &'r Models = self.rec.models_for(language)?;
+                    let mut session = Session::new(models, language.code(), Options::default())
                         .map_err(RecognitionError::Session)?;
                     let mut events = session.push(&audio);
                     events.extend(session.finish());
@@ -368,7 +400,8 @@ impl<'r> Dictation<'r> {
             return Ok(());
         };
         let language = self.detect_language(&audio);
-        let mut session = Session::new(&self.rec.models, language.code(), Options::default())
+        let models: &'r Models = self.rec.models_for(language)?;
+        let mut session = Session::new(models, language.code(), Options::default())
             .map_err(RecognitionError::Session)?;
         let events = session.push(&audio);
         apply_events(events, &mut self.committed_words, &mut self.partial);
@@ -380,7 +413,7 @@ impl<'r> Dictation<'r> {
     fn detect_language(&self, audio: &[f32]) -> Language {
         let detected = match &self.rec.lid {
             Some(lid) if audio.len() >= MIN_LANGUAGE_AUDIO_SAMPLES => {
-                lid.detect(audio, &Language::CODES)
+                lid.detect(audio, Language::CODES)
             }
             _ => None,
         };

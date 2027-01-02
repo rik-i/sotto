@@ -18,14 +18,23 @@ cargo tauri build --target x86_64-pc-windows-msvc
 
 ## Linux / X11
 
+Tauri 2 линкуется с WebKitGTK **4.1**, поэтому сборочная машина — Debian 12 (bookworm), Ubuntu 22.04+ или Astra Linux на их базе. Собирайте на самой старой поддерживаемой базе: бинарь, собранный на новой glibc, на старой не запустится.
+
 ```sh
 # зависимости (Debian/Ubuntu и похожие)
-sudo apt install libayatana-appindicator3-dev librsvg2-dev patchelf \
-  libasound2-dev xclip   # для paste нужен xclip или xsel
+sudo apt install build-essential curl wget file libssl-dev libgtk-3-dev \
+  libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+  patchelf libasound2-dev xclip   # для paste нужен xclip или xsel
 
 cd crates/sotto-app/src-tauri
-cargo tauri build
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ../../../.updater/sotto-updater.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="<пароль ключа или пусто>"
+cargo tauri build --bundles deb
 ```
+
+Ключ подписи обязателен, потому что включён `createUpdaterArtifacts`; `--bundles deb` избавляет от AppImage/RPM-инструментов. Пакет появится в `target/release/bundle/deb/`. Плагин обновлений умеет ставить `.deb` (через `pkexec`, затем zenity/kdialog, затем `sudo`); если повышение прав недоступно, в настройках остаётся кнопка «Скачать вручную».
+
+**Astra Linux:** для `.deb` нужен `libwebkit2gtk-4.1-0` на целевой машине. Astra на базе Debian 12 подходит; в Astra 1.7 (Debian 10) есть только WebKitGTK 4.0 — собирать там можно, только если пакет 4.1 есть в её репозиториях или бэкпортирован. Подробнее — `.scratch/linux-deb-astra/spec.md`.
 
 На **X11**: глобальные шорткаты через `global-hotkey`, paste через `xclip`/`xsel` и in-process XTest **Shift+Insert**, снимок/восстановление clipboard и primary selection. Голый **Escape** захватывается на время записи; при неудачном grab — Esc только в настройках. Autostart — `~/.config/autostart/*.desktop`.
 

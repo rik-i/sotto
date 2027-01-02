@@ -7,7 +7,7 @@ use cpal::traits::StreamTrait;
 use global_hotkey::GlobalHotKeyEvent;
 use sotto_core::hotkey::{HotkeyAction, HotkeyEvent, HotkeyState, RecordingMode};
 use sotto_core::language::{Language, LanguageMode};
-use sotto_core::recognition::{Recognizer, PARTIAL_MIN_INTERVAL_MS};
+use sotto_core::recognition::{RecognitionError, Recognizer, Transcript, PARTIAL_MIN_INTERVAL_MS};
 use sotto_core::postprocess::postprocess;
 use sotto_core::settings::SettingsStore;
 use sotto_core::shortcut::{ModifierPress, Shortcut};
@@ -25,14 +25,14 @@ use crate::overlay::{
 };
 use crate::models_worker::RecognizerSlot;
 use crate::tray_state::LastTranscript;
-use crate::{DictationCancel, ShellState, StatusState, STATUS_WINDOW};
+use crate::{language_label, DictationCancel, ShellState, StatusState, STATUS_WINDOW};
 use crate::tray_menu::sync_tray_from_app;
 use sotto_core::strings::text;
 
 enum RtCommand {
     Start(LanguageMode),
     Audio(Vec<f32>),
-    Stop(Sender<String>),
+    Stop(Sender<Result<Transcript, RecognitionError>>),
     Cancel,
 }
 
@@ -143,6 +143,9 @@ fn recognition_thread(
     let mut peak: f32 = 0.0;
     let mut logged_partial = false;
     let mut started_at = std::time::Instant::now();
+    // Why the running dictation cannot produce a transcript (e.g. the language pack is not
+    // installed in automatic mode); reported on Stop instead of an empty transcript.
+    let mut pending_error: Option<RecognitionError> = None;
     for cmd in rx {
         match cmd {
             RtCommand::Start(mode) => {
@@ -150,12 +153,17 @@ fn recognition_thread(
                 samples = 0;
                 peak = 0.0;
                 logged_partial = false;
+                pending_error = None;
                 started_at = std::time::Instant::now();
                 let setup_at = std::time::Instant::now();
                 match recognizer.start(mode) {
                     Ok(active) => {
                         log::info!(
-                            "recognizer session started: mode={mode:?} setup={:?}",
+                            "recognizer session started: mode={mode:?} pack={} setup={:?}",
+                            match mode {
+                                LanguageMode::Fixed(lang) => lang.pack(),
+                                LanguageMode::Auto => "-",
+                            },
                             setup_at.elapsed()
                         );
                         session = Some(active);
@@ -165,6 +173,7 @@ fn recognition_thread(
                             "recognizer session failed: mode={mode:?} setup={:?}: {err}",
                             setup_at.elapsed()
                         );
+                        pending_error = Some(err);
                         session = None;
                     }
                 }
@@ -183,25 +192,31 @@ fn recognition_thread(
                     peak = peak.max(sample.abs());
                 }
                 let Some(active) = session.as_mut() else { continue };
-                if let Ok(update) = active.push(&chunk) {
-                    let partial = update
-                        .partial
-                        .or_else(|| active.partial().map(str::to_owned))
-                        .unwrap_or_default();
-                    if !partial.is_empty() && !logged_partial {
-                        logged_partial = true;
-                        log::info!(
-                            "first partial after {:?}: {partial}",
-                            started_at.elapsed()
-                        );
+                match active.push(&chunk) {
+                    Ok(update) => {
+                        let partial = update
+                            .partial
+                            .or_else(|| active.partial().map(str::to_owned))
+                            .unwrap_or_default();
+                        if !partial.is_empty() && !logged_partial {
+                            logged_partial = true;
+                            log::info!(
+                                "first partial after {:?}: {partial}",
+                                started_at.elapsed()
+                            );
+                        }
+                        let language_changed = last_language != Some(update.language);
+                        let due = last_partial_at.elapsed()
+                            >= Duration::from_millis(PARTIAL_MIN_INTERVAL_MS);
+                        if language_changed || due {
+                            last_language = Some(update.language);
+                            last_partial_at = std::time::Instant::now();
+                            let _ = partial_tx.send((partial, update.language));
+                        }
                     }
-                    let language_changed = last_language != Some(update.language);
-                    let due = last_partial_at.elapsed()
-                        >= Duration::from_millis(PARTIAL_MIN_INTERVAL_MS);
-                    if language_changed || due {
-                        last_language = Some(update.language);
-                        last_partial_at = std::time::Instant::now();
-                        let _ = partial_tx.send((partial, update.language));
+                    Err(err) => {
+                        log::error!("recognition push failed: {err}");
+                        pending_error = Some(err);
                     }
                 }
             }
@@ -212,19 +227,30 @@ fn recognition_thread(
                     samples as f64 / 16000.0,
                     session.is_some()
                 );
-                let text = session
-                    .take()
-                    .and_then(|mut active| active.finish().ok())
-                    .map(|t| t.text)
-                    .unwrap_or_default();
-                log::info!(
-                    "recognition finish={:?} text={} chars",
-                    finish_at.elapsed(),
-                    text.chars().count()
-                );
-                let _ = reply.send(text);
+                let active = session.take();
+                let result = match pending_error.take() {
+                    Some(err) => Err(err),
+                    None => match active {
+                        Some(mut active) => active.finish(),
+                        None => Ok(Transcript::default()),
+                    },
+                };
+                match &result {
+                    Ok(transcript) => log::info!(
+                        "recognition finish={:?} text={} chars language={:?}",
+                        finish_at.elapsed(),
+                        transcript.text.chars().count(),
+                        transcript.language.map(|l| l.code())
+                    ),
+                    Err(err) => log::warn!(
+                        "recognition finish={:?} failed: {err}",
+                        finish_at.elapsed()
+                    ),
+                }
+                let _ = reply.send(result);
             }
             RtCommand::Cancel => {
+                pending_error = None;
                 if let Some(mut active) = session.take() {
                     active.cancel();
                     let _ = active.finish();
@@ -603,7 +629,30 @@ fn process_hotkey_action(
             let stop_at = std::time::Instant::now();
             let (done_tx, done_rx) = mpsc::channel();
             let _ = rt_tx.send(RtCommand::Stop(done_tx));
-            let text = done_rx.recv().unwrap_or_default();
+            let result = done_rx.recv().unwrap_or_else(|_| Ok(Transcript::default()));
+            let transcript = match result {
+                Ok(transcript) => transcript,
+                Err(RecognitionError::PackMissing(language)) => {
+                    let ui = ui_lang(app);
+                    let message = text(ui, "status.error.pack_missing").replace(
+                        "{language}",
+                        &language_label(ui, LanguageMode::Fixed(language)),
+                    );
+                    log::warn!(
+                        "recognition stopped: language pack missing: language={} pack={}",
+                        language.code(),
+                        language.pack()
+                    );
+                    finish_pack_missing(app, hub, fsm, test, overlay, message);
+                    return;
+                }
+                Err(err) => {
+                    log::error!("recognition failed: {err}");
+                    Transcript::default()
+                }
+            };
+            let text = transcript.text;
+            let language = transcript.language.or(overlay.resolved);
             log::info!(
                 "dictation stopped: raw={} chars recognition={:?}",
                 text.chars().count(),
@@ -611,11 +660,11 @@ fn process_hotkey_action(
             );
             if let Some(reply) = test.result.take() {
                 test.stop_rx = None;
-                finish_test(app, hub, fsm, text, overlay, reply);
+                finish_test(app, hub, fsm, text, language, overlay, reply);
             } else {
                 fsm.note_pasting();
                 set_phase(app, StatusState::Pasting);
-                finish_paste(app, hub, fsm, text, &mut overlay.runtime);
+                finish_paste(app, hub, fsm, text, language, &mut overlay.runtime);
             }
         }
         HotkeyAction::CancelRecording => {
@@ -641,17 +690,26 @@ fn finish_test(
     hub: &HotkeyHub,
     fsm: &mut HotkeyState,
     raw_text: String,
+    language: Option<Language>,
     overlay: &mut OverlayState,
     reply: Sender<Result<String, String>>,
 ) {
     let settings = SettingsStore::for_app().map(|s| s.load()).unwrap_or_default();
-    let committed = postprocess(&raw_text, &settings);
-    log::info!(
-        "settings test dictation finished: raw={} chars, text={} chars, transcript={:?}",
-        raw_text.chars().count(),
-        committed.chars().count(),
-        committed
-    );
+    let committed = postprocess(&raw_text, &settings, language);
+    if settings.log_transcript {
+        log::info!(
+            "settings test dictation finished: raw={} chars, text={} chars, transcript={:?}",
+            raw_text.chars().count(),
+            committed.chars().count(),
+            committed
+        );
+    } else {
+        log::info!(
+            "settings test dictation finished: raw={} chars, text={} chars (text not logged)",
+            raw_text.chars().count(),
+            committed.chars().count()
+        );
+    }
     let _ = reply.send(Ok(committed));
     fsm.note_idle();
     hub.set_activity(DictationActivity::Idle);
@@ -659,6 +717,27 @@ fn finish_test(
     overlay.partial.clear();
     set_phase(app, StatusState::Idle);
     update_shell(app, |shell| shell.partial.clear());
+    emit_refresh(app);
+}
+
+/// Ends a dictation whose language pack is not installed: the recording is discarded, the
+/// user sees how to download the pack, and nothing is pasted.
+fn finish_pack_missing(
+    app: &AppHandle,
+    hub: &HotkeyHub,
+    fsm: &mut HotkeyState,
+    test: &mut TestState,
+    overlay: &mut OverlayState,
+    message: String,
+) {
+    hub.set_activity(DictationActivity::Idle);
+    hide_immediate(app, &mut overlay.runtime);
+    overlay.partial.clear();
+    test.stop_rx = None;
+    test.reply(Err(message.clone()));
+    fsm.note_idle();
+    update_shell(app, |shell| shell.partial.clear());
+    show_error_forced(app, message);
     emit_refresh(app);
 }
 
@@ -787,16 +866,25 @@ fn finish_paste(
     hub: &HotkeyHub,
     fsm: &mut HotkeyState,
     raw_text: String,
+    language: Option<Language>,
     overlay_runtime: &mut OverlayRuntime,
 ) {
     let settings = SettingsStore::for_app().map(|s| s.load()).unwrap_or_default();
-    let committed = postprocess(&raw_text, &settings);
-    log::info!(
-        "transcript: raw={} chars, text={} chars, text={:?}",
-        raw_text.chars().count(),
-        committed.chars().count(),
-        committed
-    );
+    let committed = postprocess(&raw_text, &settings, language);
+    if settings.log_transcript {
+        log::info!(
+            "transcript: raw={} chars, text={} chars, text={:?}",
+            raw_text.chars().count(),
+            committed.chars().count(),
+            committed
+        );
+    } else {
+        log::info!(
+            "transcript: raw={} chars, text={} chars (text not logged)",
+            raw_text.chars().count(),
+            committed.chars().count()
+        );
+    }
     if !committed.trim().is_empty() {
         *app.state::<LastTranscript>().0.lock().expect("last") = Some(committed.clone());
     }

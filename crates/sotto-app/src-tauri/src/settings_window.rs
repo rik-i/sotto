@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use sotto_core::language::LanguageMode;
+use sotto_core::language::{Language, LanguageMode};
 use sotto_core::settings::{Settings, SettingsStore, Theme, UiLanguage};
 
 use crate::audio_devices::{device_fallback_note, list_input_devices};
@@ -10,6 +10,12 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::{rebuild_tray, refresh_all_windows, ShellState, SETTINGS_WINDOW};
 
+
+#[derive(Serialize, Clone)]
+pub(crate) struct LanguageInfo {
+    pub code: String,
+    pub installed: bool,
+}
 
 #[derive(Serialize, Clone)]
 pub(crate) struct InputDeviceInfo {
@@ -22,17 +28,23 @@ pub(crate) struct InputDeviceInfo {
 pub(crate) struct SettingsEditorView {
     catalog: std::collections::BTreeMap<String, String>,
     language: String,
+    languages: Vec<LanguageInfo>,
+    recent_languages: Vec<String>,
     ui_language: String,
     theme: String,
     append_space: bool,
     sound_feedback: bool,
     overlay_enabled: bool,
     autostart: bool,
+    log_transcript: bool,
     push_to_talk_shortcut: String,
     toggle_shortcut: String,
     input_device: Option<String>,
     input_devices: Vec<InputDeviceInfo>,
     input_device_note: Option<String>,
+    paste_tools_note: Option<String>,
+    accessibility_granted: Option<bool>,
+    microphone_granted: Option<bool>,
     message: Option<String>,
 }
 
@@ -45,6 +57,7 @@ pub(crate) struct SettingsPatch {
     sound_feedback: bool,
     overlay_enabled: bool,
     autostart: bool,
+    log_transcript: bool,
     input_device: Option<String>,
 }
 
@@ -75,7 +88,13 @@ pub(crate) fn save_settings(
         .map(|s| s.load())
         .unwrap_or_default();
     let prev_ui = current.ui_language;
+    let prev_language = current.language;
     current.language = LanguageMode::parse(&patch.language).map_err(|e| e.to_string())?;
+    if current.language != prev_language
+        && let LanguageMode::Fixed(language) = current.language
+    {
+        current.remember_language(language);
+    }
     current.ui_language = UiLanguage::parse(&patch.ui_language)
         .ok_or_else(|| "invalid ui_language".to_owned())?;
     current.theme = Theme::parse(&patch.theme).ok_or_else(|| "invalid theme".to_owned())?;
@@ -83,6 +102,7 @@ pub(crate) fn save_settings(
     current.sound_feedback = patch.sound_feedback;
     current.overlay_enabled = patch.overlay_enabled;
     current.autostart = patch.autostart;
+    current.log_transcript = patch.log_transcript;
     current.input_device = patch.input_device.filter(|id| !id.is_empty());
     let store = SettingsStore::for_app().ok_or_else(|| "settings path unavailable".to_owned())?;
     store.save(&current).map_err(|e| e.to_string())?;
@@ -101,6 +121,7 @@ pub(crate) fn save_settings(
         rebuild_tray(&app, current.ui_language).map_err(|e| e.to_string())?;
     }
     refresh_all_windows(&app);
+    crate::tray_menu::sync_tray_from_app(&app);
     Ok(build_editor(
         &current,
         Some(text(current.ui_language, "settings.saved").to_owned()),
@@ -160,15 +181,25 @@ pub(crate) fn open_settings(app: &AppHandle) {
 
 fn build_editor(settings: &Settings, message: Option<String>) -> SettingsEditorView {
     let lang = settings.ui_language;
+    let installed = crate::language_packs::installed_pack_names();
     SettingsEditorView {
         catalog: strings::catalog(lang),
         language: settings.language.to_string(),
+        languages: Language::ALL
+            .iter()
+            .map(|l| LanguageInfo {
+                code: l.code().to_owned(),
+                installed: installed.contains(&l.pack()),
+            })
+            .collect(),
+        recent_languages: settings.recent_languages.clone(),
         ui_language: settings.ui_language.code().to_owned(),
         theme: settings.theme.code().to_owned(),
         append_space: settings.append_space,
         sound_feedback: settings.sound_feedback,
         overlay_enabled: settings.overlay_enabled,
         autostart: settings.autostart,
+        log_transcript: settings.log_transcript,
         push_to_talk_shortcut: settings.push_to_talk_shortcut.to_string(),
         toggle_shortcut: settings.toggle_shortcut.to_string(),
         input_device: settings.input_device.clone(),
@@ -181,6 +212,9 @@ fn build_editor(settings: &Settings, message: Option<String>) -> SettingsEditorV
             })
             .collect(),
         input_device_note: device_fallback_note(settings, lang),
+        paste_tools_note: paste_tools_note(lang),
+        accessibility_granted: accessibility_granted(),
+        microphone_granted: microphone_granted(),
         message,
     }
 }
@@ -233,4 +267,43 @@ pub(crate) fn stop_input_level_meter(
     if let Some(mut meter) = slot.0.lock().expect("level meter").take() {
         meter.stop();
     }
+}
+
+fn accessibility_granted() -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        Some(crate::macos::accessibility::is_trusted(false))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+fn microphone_granted() -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::microphone::is_granted()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+/// First-run setup hint: which external tool is missing for pasting on this session.
+fn paste_tools_note(lang: UiLanguage) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        use sotto_core::linux_tools::{WaylandPasteTool, X11ClipboardTool};
+        if crate::linux::session::is_wayland() {
+            if WaylandPasteTool::ordered_chain().is_empty() {
+                return Some(text(lang, "settings.paste_tools.wayland").to_owned());
+            }
+        } else if crate::linux::session::is_x11() && X11ClipboardTool::detect().is_none() {
+            return Some(text(lang, "settings.paste_tools.x11").to_owned());
+        }
+    }
+    let _ = lang;
+    None
 }

@@ -20,6 +20,8 @@ pub fn file_plugin_builder() -> tauri_plugin_log::Builder {
             log::LevelFilter::Info
         })
         .timezone_strategy(timezone)
+        .max_file_size(2 * 1024 * 1024)
+        .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(5))
         .format(move |out, message, record| {
             out.finish(format_args!(
                 "[{}][{}][{}] {}",

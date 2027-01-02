@@ -11,7 +11,7 @@ use tauri_plugin_notification::NotificationExt;
 
 use sotto_core::hotkey::RecordingMode;
 use sotto_core::instance::{InstanceCommand, InstanceServer};
-use sotto_core::language::{Language, LanguageMode};
+use sotto_core::language::LanguageMode;
 use sotto_core::paths;
 use sotto_core::settings::{Settings, SettingsStore, Theme, UiLanguage};
 use sotto_core::strings::{self, text};
@@ -20,6 +20,7 @@ pub mod autostart;
 pub mod launch;
 mod logging;
 mod models_worker;
+mod language_packs;
 mod notify;
 mod settings_dictation_test;
 mod settings_window;
@@ -144,9 +145,7 @@ fn status_state_key(status: StatusState, recording_mode: Option<RecordingMode>) 
 pub(crate) fn language_label(lang: UiLanguage, mode: LanguageMode) -> String {
     let key = match mode {
         LanguageMode::Auto => "language.auto",
-        LanguageMode::Fixed(Language::Ru) => "language.ru",
-        LanguageMode::Fixed(Language::En) => "language.en",
-        LanguageMode::Fixed(Language::Uk) => "language.uk",
+        LanguageMode::Fixed(l) => l.label_key(),
     };
     text(lang, key).to_owned()
 }
@@ -462,6 +461,7 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
         .manage(Mutex::new(shell))
         .manage(models_worker::RecognizerSlot(Mutex::new(None)))
         .manage(models_worker::ModelBootstrap::new())
+        .manage(language_packs::PackDownloads::new())
         .manage(Arc::clone(&instance))
         .manage(Quitting(AtomicBool::new(false)))
         .manage(DictationCancel(std::sync::Mutex::new(None)))
@@ -494,11 +494,13 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
             settings_dictation_test::begin_settings_dictation_test,
             settings_dictation_test::finish_settings_dictation_test,
             retry_models,
+            language_packs::download_language_pack,
             quit_app,
             logging::open_logs_folder,
             open_project_page,
             updates::check_update,
             updates::install_update,
+            updates::open_update_download_page,
             apply_theme,
             #[cfg(target_os = "macos")]
             open_accessibility_settings,

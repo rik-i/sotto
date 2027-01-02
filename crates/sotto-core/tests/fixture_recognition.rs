@@ -20,27 +20,27 @@ fn transcribe(rec: &Recognizer, samples: &[f32], mode: LanguageMode) -> Transcri
 #[test]
 fn russian_fixture_yields_the_expected_transcript() {
     let samples = read_fixture("ru_16k.wav");
-    let transcript = transcribe(recognizer(), &samples, LanguageMode::Fixed(Language::Ru));
+    let transcript = transcribe(recognizer(), &samples, LanguageMode::Fixed(Language::RU));
 
     assert!(!transcript.text.is_empty());
     assert_eq!(normalize(&transcript.text), expected_normalized("ru"));
-    assert_eq!(transcript.language, Some(Language::Ru));
+    assert_eq!(transcript.language, Some(Language::RU));
 }
 
 #[test]
 fn english_fixture_yields_the_expected_transcript() {
     let samples = read_fixture("en_16k.wav");
-    let transcript = transcribe(recognizer(), &samples, LanguageMode::Fixed(Language::En));
+    let transcript = transcribe(recognizer(), &samples, LanguageMode::Fixed(Language::EN));
 
     assert!(!transcript.text.is_empty());
     assert_eq!(normalize(&transcript.text), expected_normalized("en"));
-    assert_eq!(transcript.language, Some(Language::En));
+    assert_eq!(transcript.language, Some(Language::EN));
 }
 
 #[test]
 fn silence_commits_empty_text() {
     let samples = read_fixture("silence_16k.wav");
-    for mode in [LanguageMode::Fixed(Language::Ru), LanguageMode::Auto] {
+    for mode in [LanguageMode::Fixed(Language::RU), LanguageMode::Auto] {
         let transcript = transcribe(recognizer(), &samples, mode);
         assert_eq!(transcript.text, "", "mode {mode}");
     }
@@ -49,7 +49,7 @@ fn silence_commits_empty_text() {
 #[test]
 fn near_silence_commits_empty_text() {
     let samples = read_fixture("near_silence_16k.wav");
-    for mode in [LanguageMode::Fixed(Language::Ru), LanguageMode::Auto] {
+    for mode in [LanguageMode::Fixed(Language::RU), LanguageMode::Auto] {
         let transcript = transcribe(recognizer(), &samples, mode);
         assert_eq!(transcript.text, "", "mode {mode}");
     }
@@ -57,12 +57,12 @@ fn near_silence_commits_empty_text() {
 
 #[test]
 fn explicit_uk_is_accepted_as_a_language_setting() {
-    assert_eq!(LanguageMode::parse("uk"), Ok(LanguageMode::Fixed(Language::Uk)));
+    assert_eq!(LanguageMode::parse("uk"), Ok(LanguageMode::Fixed(Language::UK)));
 
-    let mut dictation = recognizer().start(LanguageMode::Fixed(Language::Uk)).expect("uk session starts");
+    let mut dictation = recognizer().start(LanguageMode::Fixed(Language::UK)).expect("uk session starts");
     let transcript = dictation.finish().unwrap();
     assert_eq!(transcript.text, "");
-    assert_eq!(transcript.language, Some(Language::Uk));
+    assert_eq!(transcript.language, Some(Language::UK));
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn auto_mode_transcribes_the_english_fixture() {
     let samples = read_fixture("en_16k.wav");
     let transcript = transcribe(recognizer(), &samples, LanguageMode::Auto);
 
-    assert_eq!(transcript.language, Some(Language::En));
+    assert_eq!(transcript.language, Some(Language::EN));
     assert!(!transcript.text.is_empty());
     assert_eq!(normalize(&transcript.text), expected_normalized("en"));
 }
@@ -87,7 +87,7 @@ fn auto_mode_transcribes_the_russian_fixture() {
     let samples = read_fixture("ru_16k.wav");
     let transcript = transcribe(recognizer(), &samples, LanguageMode::Auto);
 
-    assert_eq!(transcript.language, Some(Language::Ru));
+    assert_eq!(transcript.language, Some(Language::RU));
     assert!(!transcript.text.is_empty());
     assert_eq!(normalize(&transcript.text), expected_normalized("ru"));
 }
@@ -112,7 +112,7 @@ fn auto_mode_falls_back_to_russian_without_speech() {
 #[test]
 fn partial_text_is_available_during_a_session_and_cleared_on_finish() {
     let samples = read_fixture("en_16k.wav");
-    let mut dictation = recognizer().start(LanguageMode::Fixed(Language::En)).unwrap();
+    let mut dictation = recognizer().start(LanguageMode::Fixed(Language::EN)).unwrap();
 
     let mut saw_partial = false;
     for chunk in samples.chunks(SAMPLE_RATE as usize / 10) {
@@ -138,7 +138,7 @@ fn a_short_utterance_falls_back_to_the_last_partial_text() {
     let mut short: Vec<f32> = samples[..SAMPLE_RATE as usize / 2].to_vec();
     short.extend(std::iter::repeat(0.0).take(SAMPLE_RATE as usize * 3 / 2));
 
-    let transcript = transcribe(recognizer(), &short, LanguageMode::Fixed(Language::Ru));
+    let transcript = transcribe(recognizer(), &short, LanguageMode::Fixed(Language::RU));
     assert!(!transcript.text.is_empty(), "partial text must survive an empty final");
     assert!(!transcript.text.contains("..."), "the unfinished-word marker is stripped");
     assert!(!transcript.text.contains('\u{2026}'));
@@ -147,7 +147,7 @@ fn a_short_utterance_falls_back_to_the_last_partial_text() {
 #[test]
 fn cancel_clears_partial_text_and_commits_nothing() {
     let samples = read_fixture("en_16k.wav");
-    let mut dictation = recognizer().start(LanguageMode::Fixed(Language::En)).unwrap();
+    let mut dictation = recognizer().start(LanguageMode::Fixed(Language::EN)).unwrap();
 
     // Push about half the fixture so the session has had a chance to open words.
     let half = samples.len() / 2;
@@ -174,10 +174,10 @@ fn resampled_44_and_48_khz_fixtures_match_16_khz_transcripts() {
             let expected_len = (wav.samples.len() as u64 * SAMPLE_RATE as u64 / wav.sample_rate as u64) as usize;
             let delta = (resampled.len() as i64 - expected_len as i64).unsigned_abs();
             assert!(delta <= 2, "{path:?} duration mismatch");
-            let transcript = transcribe(recognizer(), &resampled, LanguageMode::Fixed(if key == "en" { Language::En } else { Language::Ru }));
+            let transcript = transcribe(recognizer(), &resampled, LanguageMode::Fixed(if key == "en" { Language::EN } else { Language::RU }));
             assert_eq!(normalize(&transcript.text), expected, "{path:?}");
         }
-        let direct = transcribe(recognizer(), &wav16.samples, LanguageMode::Fixed(if key == "en" { Language::En } else { Language::Ru }));
+        let direct = transcribe(recognizer(), &wav16.samples, LanguageMode::Fixed(if key == "en" { Language::EN } else { Language::RU }));
         assert_eq!(normalize(&direct.text), expected);
     }
 }
@@ -186,7 +186,7 @@ fn resampled_44_and_48_khz_fixtures_match_16_khz_transcripts() {
 fn committed_text_grows_from_finalized_words_only() {
     let samples = read_fixture("ru_16k.wav");
     let expected = expected_normalized("ru");
-    let mut dictation = recognizer().start(LanguageMode::Fixed(Language::Ru)).unwrap();
+    let mut dictation = recognizer().start(LanguageMode::Fixed(Language::RU)).unwrap();
 
     for chunk in samples.chunks(SAMPLE_RATE as usize / 10) {
         let update = dictation.push(chunk).unwrap();
