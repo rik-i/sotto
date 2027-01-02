@@ -495,6 +495,7 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
             settings_dictation_test::finish_settings_dictation_test,
             retry_models,
             language_packs::download_language_pack,
+            language_packs::cancel_language_pack_download,
             quit_app,
             logging::open_logs_folder,
             open_project_page,

@@ -334,7 +334,10 @@ pub const EN: &[(&str, &str)] = &[
     ("language.recent", "Recent"),
     ("language.recent_empty", "No recent languages"),
     ("language.all", "All languages"),
-    ("language.download", "download"),
+    ("language.installed", "Installed"),
+    ("language.other", "Other languages"),
+    ("language.other_empty", "All languages are installed"),
+    ("language.download_cancel", "Cancel download"),
 ];
 
 /// Russian strings; must cover every key in [`EN`] (checked by a test).
@@ -663,7 +666,10 @@ pub const RU: &[(&str, &str)] = &[
     ("language.recent", "Недавние"),
     ("language.recent_empty", "Пока нет недавних"),
     ("language.all", "Все языки"),
-    ("language.download", "скачать"),
+    ("language.installed", "Установленные"),
+    ("language.other", "Другие языки"),
+    ("language.other_empty", "Все языки установлены"),
+    ("language.download_cancel", "Отменить загрузку"),
 ];
 
 /// The table for a language.

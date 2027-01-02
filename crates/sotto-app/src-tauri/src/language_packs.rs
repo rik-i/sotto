@@ -1,10 +1,11 @@
 //! Recognition language packs: which are installed on disk, downloading a missing pack
 //! with progress, and switching the recognition language once the pack is ready.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use sotto_core::language::{Language, LanguageMode};
@@ -16,12 +17,12 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{shell_report, ShellState, StatusState, SETTINGS_WINDOW, STATUS_WINDOW};
 
-/// Packs with a download in flight, keyed by pack file name.
-pub struct PackDownloads(Mutex<HashSet<&'static str>>);
+/// Packs with a download in flight, keyed by pack file name; the flag cancels the download.
+pub struct PackDownloads(Mutex<HashMap<&'static str, Arc<AtomicBool>>>);
 
 impl PackDownloads {
     pub fn new() -> PackDownloads {
-        PackDownloads(Mutex::new(HashSet::new()))
+        PackDownloads(Mutex::new(HashMap::new()))
     }
 }
 
@@ -90,16 +91,46 @@ pub(crate) fn request_language(app: &AppHandle, language: Language) -> Result<()
     Ok(())
 }
 
-fn start_download(app: &AppHandle, language: Language) {
-    if !app
+/// Pack file names with a download in flight, in no particular order.
+pub(crate) fn downloading_packs(app: &AppHandle) -> Vec<&'static str> {
+    let mut packs: Vec<&'static str> = app
         .state::<PackDownloads>()
         .0
         .lock()
         .expect("pack downloads")
-        .insert(language.pack())
+        .keys()
+        .copied()
+        .collect();
+    packs.sort_unstable();
+    packs
+}
+
+/// Cancels every download in flight; the downloads finish with [`ModelSyncError::Cancelled`].
+pub(crate) fn cancel_downloads(app: &AppHandle) {
+    let downloads = app.state::<PackDownloads>();
+    let flags: Vec<Arc<AtomicBool>> = downloads
+        .0
+        .lock()
+        .expect("pack downloads")
+        .values()
+        .cloned()
+        .collect();
+    for flag in &flags {
+        flag.store(true, Ordering::SeqCst);
+    }
+    log::info!("language pack downloads: cancel requested for {} pack(s)", flags.len());
+}
+
+fn start_download(app: &AppHandle, language: Language) {
+    let cancel = Arc::new(AtomicBool::new(false));
     {
-        log::info!("language pack already downloading: pack={}", language.pack());
-        return;
+        let downloads_state = app.state::<PackDownloads>();
+        let mut downloads = downloads_state.0.lock().expect("pack downloads");
+        if downloads.contains_key(language.pack()) {
+            log::info!("language pack already downloading: pack={}", language.pack());
+            return;
+        }
+        downloads.insert(language.pack(), Arc::clone(&cancel));
     }
     let ui = shell_report::ui_language(app);
     update_shell(app, |shell| {
@@ -109,6 +140,7 @@ fn start_download(app: &AppHandle, language: Language) {
         shell.partial = text(ui, "settings.language.downloading").to_owned();
     });
     refresh_status_window(app);
+    crate::tray_menu::sync_tray_from_app(app);
 
     // Remember the current choice: if the user picks another language while the pack is
     // downloading, the finished download must not override it.
@@ -119,7 +151,7 @@ fn start_download(app: &AppHandle, language: Language) {
     let spawned = std::thread::Builder::new()
         .name("sotto-pack-download".to_owned())
         .spawn(move || {
-            let result = download_blocking(&worker_app, language);
+            let result = download_blocking(&worker_app, language, &cancel);
             let runner = worker_app.clone();
             let done_app = worker_app.clone();
             let _ = runner.run_on_main_thread(move || {
@@ -142,7 +174,11 @@ fn start_download(app: &AppHandle, language: Language) {
     }
 }
 
-fn download_blocking(app: &AppHandle, language: Language) -> Result<(), ModelSyncError> {
+fn download_blocking(
+    app: &AppHandle,
+    language: Language,
+    cancel: &AtomicBool,
+) -> Result<(), ModelSyncError> {
     let models_dir = paths::effective_models_dir().ok_or_else(|| ModelSyncError::Io {
         path: PathBuf::from("models"),
         source: io::Error::new(io::ErrorKind::NotFound, "no models directory"),
@@ -153,7 +189,11 @@ fn download_blocking(app: &AppHandle, language: Language) -> Result<(), ModelSyn
         "language pack download started: language={} pack={pack}",
         language.code()
     );
-    models::ensure_pack(&models_dir, &manifest, pack, |progress: ModelSyncProgress| {
+    models::ensure_pack_with_cancel(
+        &models_dir,
+        &manifest,
+        pack,
+        |progress: ModelSyncProgress| {
         let phase = match progress.phase {
             ModelSyncPhase::Downloading => "downloading",
             ModelSyncPhase::Verifying => "verifying",
@@ -181,7 +221,9 @@ fn download_blocking(app: &AppHandle, language: Language) -> Result<(), ModelSyn
             });
             refresh_status_window(&ui_app);
         });
-    })
+        },
+        || cancel.load(Ordering::SeqCst),
+    )
 }
 
 fn finish_download(
@@ -223,6 +265,18 @@ fn finish_download(
             }
             emit_progress(app, language, "done", 0, 0);
         }
+        Err(ModelSyncError::Cancelled) => {
+            log::info!(
+                "language pack download cancelled: language={} pack={}",
+                language.code(),
+                language.pack()
+            );
+            update_shell(app, |shell| {
+                shell.status = StatusState::Idle;
+                shell.partial.clear();
+            });
+            emit_progress(app, language, "cancelled", 0, 0);
+        }
         Err(err) => {
             log::error!(
                 "language pack download failed: language={} pack={}: {err}",
@@ -244,6 +298,7 @@ fn finish_download(
     }
     refresh_status_window(app);
     crate::refresh_all_windows(app);
+    crate::tray_menu::sync_tray_from_app(app);
 }
 
 fn emit_progress(app: &AppHandle, language: Language, phase: &'static str, done: u64, total: u64) {
@@ -282,4 +337,23 @@ pub(crate) fn download_language_pack(app: AppHandle, language: String) -> Result
         return apply_language(&app, LanguageMode::Auto);
     };
     request_language(&app, lang)
+}
+
+/// Cancels the pack download for `language` (or every download when `language` is omitted).
+#[tauri::command]
+pub(crate) fn cancel_language_pack_download(app: AppHandle, language: Option<String>) -> Result<(), String> {
+    let Some(language) = language else {
+        cancel_downloads(&app);
+        return Ok(());
+    };
+    let mode = LanguageMode::parse(&language).map_err(|e| e.to_string())?;
+    let LanguageMode::Fixed(lang) = mode else {
+        return Ok(());
+    };
+    let downloads = app.state::<PackDownloads>();
+    if let Some(flag) = downloads.0.lock().expect("pack downloads").get(lang.pack()) {
+        flag.store(true, Ordering::SeqCst);
+        log::info!("language pack download cancel requested: language={}", lang.code());
+    }
+    Ok(())
 }

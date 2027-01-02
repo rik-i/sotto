@@ -155,7 +155,9 @@ fn model_error_message(err: &ModelSyncError, ui: sotto_core::settings::UiLanguag
         ModelSyncError::Download { .. } => "status.error.model_download",
         ModelSyncError::Verify { .. } => "status.error.model_verify",
         ModelSyncError::Load(_) => "status.error.model_load",
-        ModelSyncError::Io { .. } | ModelSyncError::Manifest(_) => "status.error.model_io",
+        ModelSyncError::Io { .. } | ModelSyncError::Manifest(_) | ModelSyncError::Cancelled => {
+            "status.error.model_io"
+        }
     };
     sotto_core::strings::text(ui, key).to_owned()
 }

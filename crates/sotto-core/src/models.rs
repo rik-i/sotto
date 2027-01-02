@@ -97,6 +97,8 @@ pub enum ModelSyncError {
     Verify { file: String, detail: String },
     Load(RecognitionError),
     Io { path: PathBuf, source: io::Error },
+    /// The caller cancelled the download; nothing was installed.
+    Cancelled,
 }
 
 impl fmt::Display for ModelSyncError {
@@ -107,6 +109,7 @@ impl fmt::Display for ModelSyncError {
             ModelSyncError::Verify { file, detail } => write!(f, "verification failed for {file}: {detail}"),
             ModelSyncError::Load(err) => write!(f, "{err}"),
             ModelSyncError::Io { path, source } => write!(f, "I/O error at {}: {source}", path.display()),
+            ModelSyncError::Cancelled => write!(f, "download cancelled"),
         }
     }
 }
@@ -190,13 +193,25 @@ pub fn ensure_pack(
     pack: &str,
     on_progress: impl FnMut(ModelSyncProgress),
 ) -> Result<(), ModelSyncError> {
+    ensure_pack_with_cancel(models_dir, manifest, pack, on_progress, || false)
+}
+
+/// Same as [`ensure_pack`], but polls `should_cancel` while downloading and stops with
+/// [`ModelSyncError::Cancelled`] (leaving nothing installed) once it returns true.
+pub fn ensure_pack_with_cancel(
+    models_dir: &Path,
+    manifest: &ModelManifest,
+    pack: &str,
+    on_progress: impl FnMut(ModelSyncProgress),
+    should_cancel: impl Fn() -> bool,
+) -> Result<(), ModelSyncError> {
     let entry = manifest.entry(pack).ok_or_else(|| {
         ModelSyncError::Manifest(format!("language pack {pack} is not in the manifest"))
     })?;
     if pack_installed(models_dir, manifest, pack) {
         return Ok(());
     }
-    install_entries(models_dir, manifest, &[entry], "pack", on_progress)
+    install_entries(models_dir, manifest, &[entry], "pack", on_progress, &should_cancel)
 }
 
 /// Ensures models on disk match the manifest, downloading into a staging directory when needed,
@@ -242,7 +257,7 @@ pub fn ensure_models_with(
     }
 
     let entries: Vec<&ModelFileEntry> = manifest.files.iter().collect();
-    install_entries(models_dir, manifest, &entries, "core", &mut on_progress)?;
+    install_entries(models_dir, manifest, &entries, "core", &mut on_progress, &|| false)?;
 
     report(&mut on_progress, ModelSyncProgress {
         phase: ModelSyncPhase::Loading,
@@ -262,6 +277,7 @@ fn install_entries(
     entries: &[&ModelFileEntry],
     label: &str,
     mut on_progress: impl FnMut(ModelSyncProgress),
+    should_cancel: &dyn Fn() -> bool,
 ) -> Result<(), ModelSyncError> {
     let staging_parent = models_dir
         .parent()
@@ -278,6 +294,9 @@ fn install_entries(
 
     let result = (|| {
         for (index, entry) in entries.iter().enumerate() {
+            if should_cancel() {
+                return Err(ModelSyncError::Cancelled);
+            }
             let dest = staging.join(&entry.name);
             let url = manifest.url_for(entry);
             download_file(
@@ -295,10 +314,14 @@ fn install_entries(
                         bytes_total: total,
                     });
                 },
+                should_cancel,
             )?;
         }
 
         for (index, entry) in entries.iter().enumerate() {
+            if should_cancel() {
+                return Err(ModelSyncError::Cancelled);
+            }
             let path = staging.join(&entry.name);
             report(&mut on_progress, ModelSyncProgress {
                 phase: ModelSyncPhase::Verifying,
@@ -311,6 +334,9 @@ fn install_entries(
             verify_file(&path, entry)?;
         }
 
+        if should_cancel() {
+            return Err(ModelSyncError::Cancelled);
+        }
         fs::create_dir_all(models_dir).map_err(|source| ModelSyncError::Io {
             path: models_dir.to_owned(),
             source,
@@ -368,6 +394,7 @@ fn download_file(
     transport: ModelTransport,
     expected_size: u64,
     mut on_bytes: impl FnMut(u64, u64),
+    should_cancel: &dyn Fn() -> bool,
 ) -> Result<(), ModelSyncError> {
     let response = ureq::get(url)
         .call()
@@ -398,6 +425,7 @@ fn download_file(
                 &mut file,
                 expected_size,
                 &mut on_bytes,
+                should_cancel,
             )?
         }
         ModelTransport::Gzip => {
@@ -409,6 +437,7 @@ fn download_file(
                 &mut file,
                 expected_size,
                 &mut on_bytes,
+                should_cancel,
             )?
         }
     };
@@ -433,11 +462,15 @@ fn write_stream_to_file(
     file: &mut File,
     expected_size: u64,
     on_bytes: &mut impl FnMut(u64, u64),
+    should_cancel: &dyn Fn() -> bool,
 ) -> Result<u64, ModelSyncError> {
     let mut buf = [0u8; 64 * 1024];
     let mut done = 0u64;
     on_bytes(done, expected_size);
     loop {
+        if should_cancel() {
+            return Err(ModelSyncError::Cancelled);
+        }
         let read = reader.read(&mut buf).map_err(|source| ModelSyncError::Download {
             url: url.to_owned(),
             source: source.to_string(),
@@ -483,6 +516,19 @@ mod tests {
     fn temp_dir(label: &str) -> PathBuf {
         let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         std::env::temp_dir().join(format!("sotto-models-{label}-{n}"))
+    }
+
+    #[test]
+    fn cancelled_pack_download_returns_cancelled_and_installs_nothing() {
+        let manifest = tiny_manifest("http://127.0.0.1:9/", b"payload", "xx.tzf");
+        let dir = temp_dir("cancel");
+        let mut seen = 0usize;
+        let err = ensure_pack_with_cancel(&dir, &manifest, "xx.tzf", |_| seen += 1, || true)
+            .expect_err("cancelled download must fail");
+        assert!(matches!(err, ModelSyncError::Cancelled), "{err}");
+        assert!(!pack_installed(&dir, &manifest, "xx.tzf"));
+        assert!(!dir.join("xx.tzf").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

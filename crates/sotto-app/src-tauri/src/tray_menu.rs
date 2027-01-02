@@ -23,6 +23,7 @@ struct TraySnapshot {
     autostart: bool,
     recent: Vec<String>,
     installed: Vec<&'static str>,
+    downloading: Vec<&'static str>,
 }
 
 static LAST_TRAY: Mutex<Option<TraySnapshot>> = Mutex::new(None);
@@ -69,6 +70,17 @@ fn build_menu_for(
         has_last,
         None::<&str>,
     )?;
+    let cancel_download = if crate::language_packs::downloading_packs(app).is_empty() {
+        None
+    } else {
+        Some(MenuItem::with_id(
+            app,
+            CANCEL_DOWNLOAD_ID,
+            text(ui, "language.download_cancel"),
+            true,
+            None::<&str>,
+        )?)
+    };
 
     let installed = crate::language_packs::installed_pack_names();
     let is_installed = |language: Language| installed.contains(&language.pack());
@@ -167,6 +179,7 @@ fn build_menu_for(
     let sep_b = PredefinedMenuItem::separator(app)?;
     let sep_c = PredefinedMenuItem::separator(app)?;
 
+    let mut items: Vec<&dyn IsMenuItem<Wry>> = vec![&status_line, &sep_a, &toggle];
     if recording {
         let cancel = MenuItem::with_id(
             app,
@@ -175,22 +188,18 @@ fn build_menu_for(
             true,
             None::<&str>,
         )?;
-        Menu::with_items(
-            app,
-            &[
-                &status_line, &sep_a, &toggle, &cancel, &paste_last, &sep_b, &language_menu,
-                &settings_menu, &sep_c, &quit,
-            ],
-        )
-    } else {
-        Menu::with_items(
-            app,
-            &[
-                &status_line, &sep_a, &toggle, &paste_last, &sep_b, &language_menu, &settings_menu,
-                &sep_c, &quit,
-            ],
-        )
+        items.push(Box::leak(Box::new(cancel)));
     }
+    if let Some(item) = &cancel_download {
+        items.push(item);
+    }
+    items.push(&paste_last);
+    items.push(&sep_b);
+    items.push(&language_menu);
+    items.push(&settings_menu);
+    items.push(&sep_c);
+    items.push(&quit);
+    Menu::with_items(app, &items)
 }
 
 /// The `Language` submenu: automatic detection, then the recent languages and every
@@ -214,74 +223,104 @@ fn build_language_menu(
     let recent_languages = settings.recent_language_list();
     let recent_items: Vec<CheckMenuItem<Wry>> = recent_languages
         .iter()
-        .map(|language| language_item(app, *language, settings.language, ui, is_installed(*language)))
+        .map(|language| language_item(app, *language, settings.language, ui))
         .collect::<tauri::Result<_>>()?;
-    let recent_empty = if recent_items.is_empty() {
-        Some(MenuItem::with_id(
-            app,
-            "lang_recent_empty",
-            text(ui, "language.recent_empty"),
-            false,
-            None::<&str>,
-        )?)
-    } else {
-        None
-    };
-    let mut recent_refs: Vec<&dyn IsMenuItem<Wry>> = Vec::new();
-    match &recent_empty {
-        Some(item) => recent_refs.push(item),
-        None => recent_refs.extend(recent_items.iter().map(|i| i as &dyn IsMenuItem<Wry>)),
-    }
-    let recent_menu = Submenu::with_id_and_items(
+    let recent_menu = group_menu(
         app,
         "lang_recent",
         text(ui, "language.recent"),
-        true,
-        &recent_refs,
+        text(ui, "language.recent_empty"),
+        "lang_recent_empty",
+        recent_items,
     )?;
 
-    let mut all_languages: Vec<Language> = Language::ALL.to_vec();
-    all_languages.sort_by_key(|language| text(ui, language.label_key()).to_lowercase());
-    let all_items: Vec<CheckMenuItem<Wry>> = all_languages
+    let mut installed_languages: Vec<Language> = Language::ALL
         .iter()
-        .map(|language| language_item(app, *language, settings.language, ui, is_installed(*language)))
+        .copied()
+        .filter(|language| is_installed(*language))
+        .collect();
+    let mut other_languages: Vec<Language> = Language::ALL
+        .iter()
+        .copied()
+        .filter(|language| !is_installed(*language))
+        .collect();
+    sort_by_label(&mut installed_languages, ui);
+    sort_by_label(&mut other_languages, ui);
+    let installed_items: Vec<CheckMenuItem<Wry>> = installed_languages
+        .iter()
+        .map(|language| language_item(app, *language, settings.language, ui))
         .collect::<tauri::Result<_>>()?;
-    let all_refs: Vec<&dyn IsMenuItem<Wry>> = all_items.iter().map(|i| i as &dyn IsMenuItem<Wry>).collect();
-    let all_menu = Submenu::with_id_and_items(
+    let installed_menu = group_menu(
         app,
-        "lang_all",
-        text(ui, "language.all"),
-        true,
-        &all_refs,
+        "lang_installed",
+        text(ui, "language.installed"),
+        text(ui, "language.installed"),
+        "lang_installed_empty",
+        installed_items,
     )?;
+    let other_items: Vec<CheckMenuItem<Wry>> = other_languages
+        .iter()
+        .map(|language| language_item(app, *language, settings.language, ui))
+        .collect::<tauri::Result<_>>()?;
+    let other_menu = group_menu(
+        app,
+        "lang_other",
+        text(ui, "language.other"),
+        text(ui, "language.other_empty"),
+        "lang_other_empty",
+        other_items,
+    )?;
+
     Submenu::with_id_and_items(
         app,
         "language",
         text(ui, "tray.language"),
         true,
-        &[&auto, &sep, &recent_menu, &all_menu],
+        &[&auto, &sep, &recent_menu, &installed_menu, &other_menu],
     )
+}
+
+fn sort_by_label(languages: &mut [Language], ui: UiLanguage) {
+    languages.sort_by_key(|language| text(ui, language.label_key()).to_lowercase());
+}
+
+/// A submenu whose items are `items`; when there are none, a single disabled placeholder
+/// with `empty_label` is shown instead.
+fn group_menu(
+    app: &AppHandle,
+    id: &str,
+    title: &str,
+    empty_label: &str,
+    empty_id: &str,
+    items: Vec<CheckMenuItem<Wry>>,
+) -> tauri::Result<Submenu<Wry>> {
+    let placeholder = if items.is_empty() {
+        Some(MenuItem::with_id(app, empty_id, empty_label, false, None::<&str>)?)
+    } else {
+        None
+    };
+    let mut refs: Vec<&dyn IsMenuItem<Wry>> = Vec::new();
+    match &placeholder {
+        Some(item) => refs.push(item),
+        None => refs.extend(items.iter().map(|i| i as &dyn IsMenuItem<Wry>)),
+    }
+    Submenu::with_id_and_items(app, id, title, true, &refs)
 }
 
 const AUTO_ID: &str = "lang_auto";
 const FIXED_ID_PREFIX: &str = "lang:";
+const CANCEL_DOWNLOAD_ID: &str = "cancel_download";
 
 fn language_item(
     app: &AppHandle,
     language: Language,
     current: LanguageMode,
     ui: UiLanguage,
-    installed: bool,
 ) -> tauri::Result<CheckMenuItem<Wry>> {
-    let mut label = text(ui, language.label_key()).to_owned();
-    if !installed {
-        label.push_str(" \u{2014} ");
-        label.push_str(text(ui, "language.download"));
-    }
     CheckMenuItem::with_id(
         app,
         format!("{FIXED_ID_PREFIX}{}", language.code()),
-        label,
+        text(ui, language.label_key()),
         true,
         current == LanguageMode::Fixed(language),
         None::<&str>,
@@ -324,6 +363,7 @@ pub fn sync_tray(app: &AppHandle, shell: &ShellState, last: &LastTranscript) -> 
         autostart: settings.autostart,
         recent: settings.recent_languages.clone(),
         installed: crate::language_packs::installed_pack_names(),
+        downloading: crate::language_packs::downloading_packs(app),
     };
     let menu_changed = {
         let mut last_snap = LAST_TRAY.lock().expect("tray snap");
@@ -388,6 +428,7 @@ pub fn handle_tray_event(app: &AppHandle, id: &str) {
                 log::warn!("tray language: {err}");
             }
         }
+        CANCEL_DOWNLOAD_ID => crate::language_packs::cancel_downloads(app),
         "quick_overlay" | "quick_sound" | "quick_autostart" => {
             if let Err(err) = toggle_quick_setting(app, id) {
                 log::warn!("tray setting: {err}");

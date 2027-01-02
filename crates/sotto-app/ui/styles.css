@@ -930,6 +930,11 @@ button.secondary.danger:hover {
   display: none;
 }
 
+.language-download button {
+  justify-self: start;
+  padding: 0.25rem 0.6rem;
+}
+
 .language-download.error .language-download-title {
   color: var(--danger);
 }

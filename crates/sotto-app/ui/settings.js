@@ -121,15 +121,10 @@ function fillLanguageSelect(c, selected) {
   auto.textContent = c["language.auto"];
   select.appendChild(auto);
 
-  const installedByCode = new Map(languageOptions.map((l) => [l.code, l.installed]));
   const optionFor = (code) => {
     const opt = document.createElement("option");
     opt.value = code;
-    let label = languageLabel(c, code);
-    if (installedByCode.get(code) === false) {
-      label += ` \u2014 ${c["language.download"]}`;
-    }
-    opt.textContent = label;
+    opt.textContent = languageLabel(c, code);
     return opt;
   };
   const group = (title, codes) => {
@@ -139,13 +134,20 @@ function fillLanguageSelect(c, selected) {
     for (const code of codes) g.appendChild(optionFor(code));
     select.appendChild(g);
   };
-  const recent = recentLanguageCodes.filter((code) => installedByCode.has(code));
-  group(c["language.recent"], recent);
   const collator = new Intl.Collator(document.documentElement.lang || "en", { sensitivity: "base" });
-  const all = languageOptions
-    .map((l) => l.code)
-    .sort((a, b) => collator.compare(languageLabel(c, a), languageLabel(c, b)));
-  group(c["language.all"], all);
+  const sortCodes = (codes) =>
+    [...codes].sort((a, b) => collator.compare(languageLabel(c, a), languageLabel(c, b)));
+  const known = new Set(languageOptions.map((l) => l.code));
+  const recent = recentLanguageCodes.filter((code) => known.has(code));
+  group(c["language.recent"], recent);
+  const installed = sortCodes(
+    languageOptions.filter((l) => l.installed).map((l) => l.code),
+  );
+  group(c["language.installed"], installed);
+  const other = sortCodes(
+    languageOptions.filter((l) => !l.installed).map((l) => l.code),
+  );
+  group(c["language.other"], other);
   select.value = selected;
   if (select.value !== selected) select.value = "auto";
 }
@@ -159,6 +161,7 @@ function renderDownload() {
   const bar = document.getElementById("language-download-bar");
   const size = document.getElementById("language-download-size");
   const hint = document.getElementById("language-download-hint");
+  const cancel = document.getElementById("language-download-cancel");
   if (activeDownload) {
     const code = activeDownload.language;
     const total = activeDownload.total || 0;
@@ -182,8 +185,12 @@ function renderDownload() {
       size.textContent = "";
     }
     hint.textContent = c["settings.language.download_hint"] ?? "";
+    cancel.hidden = false;
+    cancel.disabled = false;
+    cancel.textContent = c["language.download_cancel"] ?? "";
     return;
   }
+  cancel.hidden = true;
   if (downloadErrorLanguage) {
     box.hidden = false;
     box.classList.add("error");
@@ -231,6 +238,16 @@ function startLanguageDownload(code) {
     updateDirty();
   });
 }
+
+document.getElementById("language-download-cancel").addEventListener("click", (event) => {
+  if (!activeDownload) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  invoke("cancel_language_pack_download", { language: activeDownload.language }).catch((err) => {
+    console.error(err);
+    button.disabled = false;
+  });
+});
 
 document.getElementById("language").addEventListener("change", (event) => {
   const value = event.target.value;
