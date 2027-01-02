@@ -496,6 +496,7 @@ pub fn run(instance: InstanceServer, options: launch::LaunchOptions) {
             retry_models,
             language_packs::download_language_pack,
             language_packs::cancel_language_pack_download,
+            language_packs::delete_language_pack,
             quit_app,
             logging::open_logs_folder,
             open_project_page,

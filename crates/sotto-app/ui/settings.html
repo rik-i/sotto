@@ -19,6 +19,13 @@
           </svg>
           <span class="tab-label" id="tab-general-label"></span>
         </button>
+        <button type="button" class="tab" role="tab" data-tab="languages" id="tab-languages">
+          <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+          </svg>
+          <span class="tab-label" id="tab-languages-label"></span>
+        </button>
         <button type="button" class="tab" role="tab" data-tab="dictation" id="tab-dictation">
           <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <rect x="9" y="3" width="6" height="11" rx="3" />
@@ -44,22 +51,6 @@
                 <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
               </svg>
               <h2 class="section-title" id="label-section-appearance"></h2>
-            </div>
-            <label class="setting">
-              <span class="setting-label" id="label-language"></span>
-              <select id="language"></select>
-            </label>
-            <div id="language-download" class="language-download" hidden>
-              <div class="language-download-head">
-                <span id="language-download-title" class="language-download-title"></span>
-                <span id="language-download-percent" class="language-download-percent"></span>
-              </div>
-              <div class="language-download-track">
-                <div id="language-download-bar" class="language-download-bar"></div>
-              </div>
-              <p id="language-download-size" class="language-download-hint"></p>
-              <p id="language-download-hint" class="language-download-hint"></p>
-              <button type="button" id="language-download-cancel" class="secondary small"></button>
             </div>
             <label class="setting">
               <span class="setting-label" id="label-ui-language"></span>
@@ -158,6 +149,49 @@
             </div>
           </div>
         </section>
+
+        <div class="tab-panel tab-stack" data-panel="languages" role="tabpanel" hidden>
+          <section class="card card-pad">
+            <div class="card-head">
+              <svg class="section-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+              </svg>
+              <h2 class="section-title" id="label-section-language"></h2>
+            </div>
+            <label class="setting">
+              <span class="setting-label" id="label-language"></span>
+              <select id="language"></select>
+            </label>
+            <div id="language-download" class="language-download" hidden>
+              <div class="language-download-head">
+                <span id="language-download-title" class="language-download-title"></span>
+                <span id="language-download-percent" class="language-download-percent"></span>
+              </div>
+              <div class="language-download-track">
+                <div id="language-download-bar" class="language-download-bar"></div>
+              </div>
+              <p id="language-download-size" class="language-download-hint"></p>
+              <p id="language-download-hint" class="language-download-hint"></p>
+              <button type="button" id="language-download-cancel" class="secondary small"></button>
+            </div>
+            <p id="language-hint" class="setting-hint"></p>
+          </section>
+
+          <section class="card card-pad packs-card">
+            <div class="card-head packs-head">
+              <svg class="section-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                <path d="M4 7.5l8 4.5 8-4.5M12 12v9" />
+              </svg>
+              <h2 class="section-title" id="label-section-packs"></h2>
+              <span id="packs-summary" class="packs-summary"></span>
+            </div>
+            <input type="search" id="packs-search" class="packs-search" autocomplete="off" />
+            <div id="packs-list" class="packs-list"></div>
+            <p id="packs-note" class="packs-note" hidden></p>
+          </section>
+        </div>
 
         <div class="tab-panel tab-stack" data-panel="dictation" role="tabpanel" hidden>
           <section class="card card-pad">

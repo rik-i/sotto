@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use tinyasr::{Event, Models, Options, Session, Vad, VadState, Word};
 use tinyasr::lid;
@@ -96,7 +96,7 @@ impl std::error::Error for RecognitionError {
 /// Create once and reuse; every dictation gets its own session from [`Recognizer::start`].
 pub struct Recognizer {
     models_dir: PathBuf,
-    packs: Mutex<HashMap<&'static str, &'static Models>>,
+    packs: Mutex<HashMap<&'static str, Arc<Models>>>,
     vad: Vad,
     lid: Option<lid::Model>,
 }
@@ -139,13 +139,14 @@ impl Recognizer {
 
     /// The TinyASR models of the pack that recognizes `language`.
     ///
-    /// Loads the pack on first use and keeps it for later dictations. A missing pack file
-    /// yields [`RecognitionError::PackMissing`]; a pack that does not offer the language's
-    /// code (or that TinyASR rejects) yields [`RecognitionError::ModelLoad`].
-    fn models_for(&self, language: Language) -> Result<&'static Models, RecognitionError> {
+    /// Loads the pack on first use and keeps it for later dictations until
+    /// [`Recognizer::unload_pack`] drops it. A missing pack file yields
+    /// [`RecognitionError::PackMissing`]; a pack that does not offer the language's code (or
+    /// that TinyASR rejects) yields [`RecognitionError::ModelLoad`].
+    fn models_for(&self, language: Language) -> Result<Arc<Models>, RecognitionError> {
         let pack = language.pack();
         if let Some(models) = self.packs.lock().expect("packs").get(pack) {
-            return Ok(*models);
+            return Ok(Arc::clone(models));
         }
         let pack_path = self.models_dir.join(pack);
         if !pack_path.is_file() {
@@ -162,11 +163,19 @@ impl Recognizer {
                 langs.join(", ")
             )));
         }
-        // Packs live for the whole process: sessions borrow them, and reloading tens of
-        // megabytes on every language switch would stall dictation.
-        let leaked: &'static Models = Box::leak(Box::new(models));
-        self.packs.lock().expect("packs").insert(pack, leaked);
-        Ok(leaked)
+        let models = Arc::new(models);
+        self.packs
+            .lock()
+            .expect("packs")
+            .insert(pack, Arc::clone(&models));
+        Ok(models)
+    }
+
+    /// Drops the cached models of `pack` (when the pack file has been deleted): the memory is
+    /// freed as soon as no running dictation holds them. Returns whether a cache entry was
+    /// removed.
+    pub fn unload_pack(&self, pack: &str) -> bool {
+        self.packs.lock().expect("packs").remove(pack).is_some()
     }
 
     /// Starts one dictation in the given language mode.
@@ -198,13 +207,13 @@ pub struct Transcript {
     pub language: Option<Language>,
 }
 
-enum State<'r> {
+enum State {
     /// Explicit language: audio streams straight into the session.
-    Explicit { session: Session<'r> },
+    Explicit { session: Session<'static> },
     /// Automatic mode before TinyLID resolved the language: audio is buffered.
     AutoBuffering { audio: Vec<f32> },
     /// Automatic mode after TinyLID resolved the language.
-    AutoResolved { session: Session<'r>, language: Language },
+    AutoResolved { session: Session<'static>, language: Language },
     /// Finished or cancelled; the session is gone.
     Done,
 }
@@ -212,7 +221,9 @@ enum State<'r> {
 /// One dictation. Created by [`Recognizer::start`]; drive it from one thread.
 pub struct Dictation<'r> {
     rec: &'r Recognizer,
-    state: State<'r>,
+    /// The session borrows the models kept alive by `models` below. `state` is declared first
+    /// so the session is always dropped before the last `Arc` clone of its models.
+    state: State,
     tracker: VadTracker<'r>,
     peak: f32,
     committed_words: Vec<Word>,
@@ -223,15 +234,28 @@ pub struct Dictation<'r> {
     /// The chosen language: the fixed mode's, or TinyLID's answer in automatic mode.
     resolved: Option<Language>,
     done: Option<Transcript>,
+    /// Keeps the active pack's models alive for as long as `state` may borrow them.
+    models: Option<Arc<Models>>,
+}
+
+/// A `'static` borrow of models kept alive by an `Arc` stored in the same [`Dictation`]
+/// (declared after the session that borrows it, so it outlives the session).
+fn models_ref(models: &Arc<Models>) -> &'static Models {
+    // SAFETY: `models` is an `Arc<Models>`; the pointer stays valid while any clone of the
+    // `Arc` exists, and `Dictation::models` holds one until after `Dictation::state` (which
+    // owns the `Session` borrowing it) is dropped.
+    unsafe { &*(Arc::as_ptr(models) as *const Models) }
 }
 
 impl<'r> Dictation<'r> {
     fn start(rec: &'r Recognizer, mode: LanguageMode) -> Result<Dictation<'r>, RecognitionError> {
+        let mut models = None;
         let (state, resolved) = match mode {
             LanguageMode::Fixed(language) => {
-                let models: &'r Models = rec.models_for(language)?;
-                let session = Session::new(models, language.code(), Options::default())
+                let loaded = rec.models_for(language)?;
+                let session = Session::new(models_ref(&loaded), language.code(), Options::default())
                     .map_err(RecognitionError::Session)?;
+                models = Some(loaded);
                 (State::Explicit { session }, Some(language))
             }
             LanguageMode::Auto => (State::AutoBuffering { audio: Vec::new() }, None),
@@ -246,6 +270,7 @@ impl<'r> Dictation<'r> {
             last_partial: None,
             resolved,
             done: None,
+            models,
         })
     }
 
@@ -323,9 +348,10 @@ impl<'r> Dictation<'r> {
                     Transcript { text: String::new(), language: None }
                 } else {
                     let language = self.detect_language(&audio);
-                    let models: &'r Models = self.rec.models_for(language)?;
-                    let mut session = Session::new(models, language.code(), Options::default())
+                    let loaded = self.rec.models_for(language)?;
+                    let mut session = Session::new(models_ref(&loaded), language.code(), Options::default())
                         .map_err(RecognitionError::Session)?;
+                    self.models = Some(loaded);
                     let mut events = session.push(&audio);
                     events.extend(session.finish());
                     apply_events(events, &mut self.committed_words, &mut self.partial);
@@ -400,11 +426,12 @@ impl<'r> Dictation<'r> {
             return Ok(());
         };
         let language = self.detect_language(&audio);
-        let models: &'r Models = self.rec.models_for(language)?;
-        let mut session = Session::new(models, language.code(), Options::default())
+        let loaded = self.rec.models_for(language)?;
+        let mut session = Session::new(models_ref(&loaded), language.code(), Options::default())
             .map_err(RecognitionError::Session)?;
         let events = session.push(&audio);
         apply_events(events, &mut self.committed_words, &mut self.partial);
+        self.models = Some(loaded);
         self.resolved = Some(language);
         self.state = State::AutoResolved { session, language };
         Ok(())

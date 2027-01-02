@@ -2,6 +2,8 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use sotto_core::language::{Language, LanguageMode};
+use sotto_core::models::ModelManifest;
+use sotto_core::recognition::ASR_FILE;
 use sotto_core::settings::{Settings, SettingsStore, Theme, UiLanguage};
 
 use crate::audio_devices::{device_fallback_note, list_input_devices};
@@ -17,6 +19,18 @@ pub(crate) struct LanguageInfo {
     pub installed: bool,
 }
 
+/// One language pack file with the languages it serves.
+#[derive(Serialize, Clone)]
+pub(crate) struct PackInfo {
+    pub name: String,
+    pub size: u64,
+    pub languages: Vec<String>,
+    pub installed: bool,
+    pub core: bool,
+    pub in_use: bool,
+    pub downloading: bool,
+}
+
 #[derive(Serialize, Clone)]
 pub(crate) struct InputDeviceInfo {
     pub id: String,
@@ -30,6 +44,7 @@ pub(crate) struct SettingsEditorView {
     language: String,
     languages: Vec<LanguageInfo>,
     recent_languages: Vec<String>,
+    packs: Vec<PackInfo>,
     ui_language: String,
     theme: String,
     append_space: bool,
@@ -62,14 +77,17 @@ pub(crate) struct SettingsPatch {
 }
 
 #[tauri::command]
-pub(crate) fn get_settings_editor(shell: State<'_, Mutex<ShellState>>) -> SettingsEditorView {
+pub(crate) fn get_settings_editor(
+    app: AppHandle,
+    shell: State<'_, Mutex<ShellState>>,
+) -> SettingsEditorView {
     let settings = SettingsStore::for_app()
         .map(|s| s.load())
         .unwrap_or_default();
     let mut shell = shell.lock().expect("shell");
     shell.ui_language = settings.ui_language;
     shell.recognition_language = settings.language;
-    build_editor(&settings, None)
+    build_editor(&app, &settings, None)
 }
 
 #[tauri::command]
@@ -123,6 +141,7 @@ pub(crate) fn save_settings(
     refresh_all_windows(&app);
     crate::tray_menu::sync_tray_from_app(&app);
     Ok(build_editor(
+        &app,
         &current,
         Some(text(current.ui_language, "settings.saved").to_owned()),
     ))
@@ -150,6 +169,7 @@ pub(crate) fn reset_settings(
     rebuild_tray(&app, defaults.ui_language).map_err(|e| e.to_string())?;
     refresh_all_windows(&app);
     Ok(build_editor(
+        &app,
         &defaults,
         Some(text(defaults.ui_language, "settings.saved").to_owned()),
     ))
@@ -179,9 +199,38 @@ pub(crate) fn open_settings(app: &AppHandle) {
     let _ = try_start_level_meter(app, None);
 }
 
-fn build_editor(settings: &Settings, message: Option<String>) -> SettingsEditorView {
+fn pack_infos(app: &AppHandle, settings: &Settings, installed: &[&'static str]) -> Vec<PackInfo> {
+    let manifest = ModelManifest::embedded();
+    let downloading = crate::language_packs::downloading_packs(app);
+    let current_pack = match settings.language {
+        LanguageMode::Fixed(language) => Some(language.pack()),
+        LanguageMode::Auto => None,
+    };
+    let mut packs: Vec<PackInfo> = Vec::new();
+    for language in Language::ALL {
+        let pack = language.pack();
+        if let Some(existing) = packs.iter_mut().find(|p| p.name == pack) {
+            existing.languages.push(language.code().to_owned());
+            continue;
+        }
+        let size = manifest.entry(pack).map(|entry| entry.size).unwrap_or(0);
+        packs.push(PackInfo {
+            name: pack.to_owned(),
+            size,
+            languages: vec![language.code().to_owned()],
+            installed: installed.contains(&pack),
+            core: pack == ASR_FILE,
+            in_use: current_pack == Some(pack),
+            downloading: downloading.contains(&pack),
+        });
+    }
+    packs
+}
+
+fn build_editor(app: &AppHandle, settings: &Settings, message: Option<String>) -> SettingsEditorView {
     let lang = settings.ui_language;
     let installed = crate::language_packs::installed_pack_names();
+    let packs = pack_infos(app, settings, &installed);
     SettingsEditorView {
         catalog: strings::catalog(lang),
         language: settings.language.to_string(),
@@ -193,6 +242,7 @@ fn build_editor(settings: &Settings, message: Option<String>) -> SettingsEditorV
             })
             .collect(),
         recent_languages: settings.recent_languages.clone(),
+        packs,
         ui_language: settings.ui_language.code().to_owned(),
         theme: settings.theme.code().to_owned(),
         append_space: settings.append_space,

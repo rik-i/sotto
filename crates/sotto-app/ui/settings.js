@@ -44,6 +44,12 @@ function applyCatalogLabels(c) {
   document.getElementById("label-updates").textContent = c["settings.updates"];
   document.getElementById("btn-save").textContent = c["settings.save"];
   document.getElementById("tab-general-label").textContent = c["settings.tab.general"];
+  document.getElementById("tab-languages-label").textContent = c["settings.tab.languages"];
+  document.getElementById("label-section-language").textContent = c["settings.language"];
+  document.getElementById("label-section-packs").textContent = c["settings.packs"];
+  document.getElementById("language-hint").textContent = c["settings.language.hint"];
+  document.getElementById("packs-search").placeholder = c["settings.packs.search"];
+  document.getElementById("packs-search").setAttribute("aria-label", c["settings.packs.search"]);
   document.getElementById("tab-dictation-label").textContent = c["settings.tab.dictation"];
   document.getElementById("tab-shortcuts-label").textContent = c["settings.tab.shortcuts"];
   document.getElementById("label-shortcuts").textContent = c["settings.shortcuts"];
@@ -105,9 +111,17 @@ let recentLanguageCodes = [];
 let savedLanguage = "ru";
 // A language whose pack is downloading: the select shows it, the switch happens on success.
 let pendingLanguage = null;
-let activeDownload = null;
+// Active pack downloads by language code: code -> { phase, done, total }.
+const downloads = new Map();
 let downloadErrorLanguage = null;
 let downloadErrorTimer = null;
+// Language packs from the backend: [{ name, size, languages, installed, core, in_use, downloading }].
+let packs = [];
+let packByLanguage = new Map();
+let packsFilter = "";
+let packsError = "";
+let deleteArmedPack = null;
+let deleteArmTimer = null;
 
 function languageLabel(c, code) {
   return c[`language.${code}`] ?? code;
@@ -162,10 +176,11 @@ function renderDownload() {
   const size = document.getElementById("language-download-size");
   const hint = document.getElementById("language-download-hint");
   const cancel = document.getElementById("language-download-cancel");
-  if (activeDownload) {
-    const code = activeDownload.language;
-    const total = activeDownload.total || 0;
-    const done = activeDownload.done || 0;
+  const download = pendingLanguage ? downloads.get(pendingLanguage) : null;
+  if (download) {
+    const code = pendingLanguage;
+    const total = download.total || 0;
+    const done = download.done || 0;
     const fraction = total > 0 ? Math.max(0, Math.min(1, done / total)) : 0;
     box.hidden = false;
     box.classList.remove("error");
@@ -173,14 +188,9 @@ function renderDownload() {
     percent.textContent = total > 0 ? `${Math.round(fraction * 100)}%` : "";
     bar.style.transform = `scaleX(${total > 0 ? fraction : 0.02})`;
     if (total > 0) {
-      const fmt = (n) =>
-        (n / 1e6).toLocaleString(document.documentElement.lang || "en", {
-          minimumFractionDigits: 1,
-          maximumFractionDigits: 1,
-        });
       size.textContent = (c["settings.language.download_size"] ?? "{done} / {total} MB")
-        .replace("{done}", fmt(done))
-        .replace("{total}", fmt(total));
+        .replace("{done}", formatMb(done))
+        .replace("{total}", formatMb(total));
     } else {
       size.textContent = "";
     }
@@ -223,27 +233,268 @@ function showDownloadError(code) {
   renderDownload();
 }
 
+function formatMb(n) {
+  return (n / 1e6).toLocaleString(document.documentElement.lang || "en", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+}
+
+function renderAll() {
+  renderDownload();
+  renderPacks();
+  renderPacksNote();
+}
+
+function renderPacksNote() {
+  const note = document.getElementById("packs-note");
+  if (!note) return;
+  if (packsError) {
+    note.hidden = false;
+    note.textContent = packsError;
+  } else {
+    note.hidden = true;
+    note.textContent = "";
+  }
+}
+
+function packDownload(pack) {
+  for (const code of pack.languages) {
+    const entry = downloads.get(code);
+    if (entry) return { code, ...entry };
+  }
+  return null;
+}
+
+function packOrder(pack) {
+  if (pack.core) return 0;
+  if (pack.in_use) return 1;
+  if (pack.installed) return 2;
+  if (packDownload(pack) || pack.downloading) return 3;
+  return 4;
+}
+
+function packLabel(c, pack) {
+  return pack.languages.map((code) => languageLabel(c, code)).join(" \u00b7 ");
+}
+
+function renderPacksSummary() {
+  const el = document.getElementById("packs-summary");
+  if (!el) return;
+  const c = catalogCache;
+  const total = packs.length;
+  const installed = packs.filter((p) => p.installed).length;
+  const bytes = packs.reduce((sum, p) => sum + (p.installed ? p.size : 0), 0);
+  el.textContent = (c["settings.packs.summary"] ?? "{installed} / {total}")
+    .replace("{installed}", String(installed))
+    .replace("{total}", String(total))
+    .replace("{size}", `${formatMb(bytes)} ${c["settings.packs.unit"] ?? "MB"}`);
+}
+
+function buildPackRow(pack, c) {
+  const row = document.createElement("div");
+  row.className = "pack-row";
+  const info = document.createElement("div");
+  info.className = "pack-info";
+  const title = document.createElement("div");
+  title.className = "pack-title";
+  title.textContent = packLabel(c, pack);
+  const sub = document.createElement("div");
+  sub.className = "pack-sub";
+  sub.textContent = `${pack.name} \u00b7 ${formatMb(pack.size)} ${c["settings.packs.unit"] ?? "MB"}`;
+  info.append(title, sub);
+
+  const actions = document.createElement("div");
+  actions.className = "pack-actions";
+  const badge = (text, kind) => {
+    const el = document.createElement("span");
+    el.className = `pack-badge ${kind}`;
+    el.textContent = text;
+    return el;
+  };
+  const button = (text, iconPath, kind, onClick) => {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = `pack-btn ${kind}`.trim();
+    const ns = "http://www.w3.org/2000/svg";
+    const icon = document.createElementNS(ns, "svg");
+    icon.setAttribute("class", "pack-icon");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", iconPath);
+    icon.appendChild(path);
+    const span = document.createElement("span");
+    span.textContent = text;
+    el.append(icon, span);
+    el.addEventListener("click", onClick);
+    return el;
+  };
+  const ICON_DOWNLOAD = "M12 4v11m0 0l-4-4m4 4l4-4M5 19h14";
+  const ICON_TRASH = "M4 7h16M9 7V5h6v2M7 7l1 12h8l1-12";
+  const ICON_X = "M6 6l12 12M18 6L6 18";
+
+  const live = packDownload(pack);
+  const download =
+    live ?? (pack.downloading ? { code: pack.languages[0], phase: "downloading", done: 0, total: 0 } : null);
+
+  if (pack.core) {
+    actions.appendChild(badge(c["settings.packs.core"] ?? "", "core"));
+  } else if (pack.in_use) {
+    actions.appendChild(badge(c["settings.packs.in_use"] ?? "", "ok"));
+  } else if (download) {
+    actions.appendChild(
+      button(c["settings.packs.cancel"] ?? "", ICON_X, "", () => {
+        invoke("cancel_language_pack_download", { language: download.code }).catch(console.error);
+      }),
+    );
+  } else if (pack.installed) {
+    actions.appendChild(badge(c["settings.packs.installed"] ?? "", "ok"));
+    const armed = deleteArmedPack === pack.name;
+    actions.appendChild(
+      button(
+        armed ? c["settings.packs.delete_confirm"] ?? "" : c["settings.packs.delete"] ?? "",
+        ICON_TRASH,
+        armed ? "danger" : "",
+        () => onDeletePackClicked(pack),
+      ),
+    );
+  } else {
+    actions.appendChild(
+      button(c["settings.packs.download"] ?? "", ICON_DOWNLOAD, "", () => {
+        startPackDownload(pack.languages[0]);
+      }),
+    );
+  }
+  row.append(info, actions);
+
+  if (download) {
+    const progress = document.createElement("div");
+    progress.className = "pack-progress";
+    const track = document.createElement("div");
+    track.className = "pack-progress-track";
+    const bar = document.createElement("div");
+    bar.className = "pack-progress-bar";
+    const total = download.total || 0;
+    const done = download.done || 0;
+    const fraction = total > 0 ? Math.max(0, Math.min(1, done / total)) : 0;
+    bar.style.transform = `scaleX(${total > 0 ? fraction : 0.02})`;
+    track.appendChild(bar);
+    progress.appendChild(track);
+    const text = document.createElement("span");
+    text.className = "pack-progress-text";
+    text.textContent =
+      total > 0
+        ? `${Math.round(fraction * 100)}% \u00b7 ${(c["settings.language.download_size"] ?? "{done} / {total} MB")
+            .replace("{done}", formatMb(done))
+            .replace("{total}", formatMb(total))}`
+        : c["settings.language.downloading"] ?? "";
+    progress.appendChild(text);
+    row.classList.add("with-progress");
+    row.appendChild(progress);
+  }
+  return row;
+}
+
+function renderPacks() {
+  const list = document.getElementById("packs-list");
+  if (!list) return;
+  const c = catalogCache;
+  const collator = new Intl.Collator(document.documentElement.lang || "en", { sensitivity: "base" });
+  const filter = packsFilter.trim().toLowerCase();
+  const visible = packs.filter((pack) => {
+    if (!filter) return true;
+    return (
+      pack.name.toLowerCase().includes(filter) ||
+      packLabel(c, pack).toLowerCase().includes(filter) ||
+      pack.languages.some((code) => code.toLowerCase().includes(filter))
+    );
+  });
+  visible.sort((a, b) => {
+    const order = packOrder(a) - packOrder(b);
+    if (order !== 0) return order;
+    return collator.compare(packLabel(c, a), packLabel(c, b));
+  });
+  list.replaceChildren();
+  if (!visible.length) {
+    const empty = document.createElement("p");
+    empty.className = "packs-empty";
+    empty.textContent = c["settings.packs.empty"] ?? "";
+    list.appendChild(empty);
+  } else {
+    for (const pack of visible) list.appendChild(buildPackRow(pack, c));
+  }
+  renderPacksSummary();
+}
+
 function startLanguageDownload(code) {
   pendingLanguage = code;
-  activeDownload = { language: code, phase: "downloading", done: 0, total: 0 };
-  renderDownload();
+  packsError = "";
+  downloads.set(code, { phase: "downloading", done: 0, total: 0 });
+  renderAll();
   updateDirty();
-  invoke("download_language_pack", { language: code }).catch((err) => {
+  invoke("download_language_pack", { language: code, apply: true }).catch((err) => {
     console.error(err);
     if (pendingLanguage === code) pendingLanguage = null;
-    if (activeDownload && activeDownload.language === code) activeDownload = null;
+    downloads.delete(code);
     const select = document.getElementById("language");
     if (select.value === code) select.value = savedLanguage;
     showDownloadError(code);
+    renderAll();
     updateDirty();
   });
 }
 
+function startPackDownload(code) {
+  clearDownloadError();
+  packsError = "";
+  downloads.set(code, { phase: "downloading", done: 0, total: 0 });
+  renderAll();
+  invoke("download_language_pack", { language: code, apply: false }).catch((err) => {
+    console.error(err);
+    downloads.delete(code);
+    packsError = catalogCache["settings.language.download_failed"] ?? "";
+    renderAll();
+  });
+}
+
+function onDeletePackClicked(pack) {
+  packsError = "";
+  if (deleteArmedPack !== pack.name) {
+    deleteArmedPack = pack.name;
+    if (deleteArmTimer) clearTimeout(deleteArmTimer);
+    deleteArmTimer = setTimeout(() => {
+      deleteArmTimer = null;
+      deleteArmedPack = null;
+      renderPacks();
+    }, 4000);
+    renderPacks();
+    return;
+  }
+  deleteArmedPack = null;
+  if (deleteArmTimer) {
+    clearTimeout(deleteArmTimer);
+    deleteArmTimer = null;
+  }
+  invoke("delete_language_pack", { language: pack.languages[0] })
+    .then(() => refresh().catch(console.error))
+    .catch((err) => {
+      console.error(err);
+      packsError = catalogCache["settings.packs.delete_failed"] ?? "";
+      renderPacks();
+    });
+}
+
+document.getElementById("packs-search").addEventListener("input", (event) => {
+  packsFilter = event.target.value || "";
+  renderPacks();
+});
+
 document.getElementById("language-download-cancel").addEventListener("click", (event) => {
-  if (!activeDownload) return;
+  if (!pendingLanguage || !downloads.has(pendingLanguage)) return;
   const button = event.currentTarget;
   button.disabled = true;
-  invoke("cancel_language_pack_download", { language: activeDownload.language }).catch((err) => {
+  invoke("cancel_language_pack_download", { language: pendingLanguage }).catch((err) => {
     console.error(err);
     button.disabled = false;
   });
@@ -254,14 +505,14 @@ document.getElementById("language").addEventListener("change", (event) => {
   clearDownloadError();
   if (value === "auto") {
     pendingLanguage = null;
-    renderDownload();
+    renderAll();
     updateDirty();
     return;
   }
   const info = languageOptions.find((l) => l.code === value);
   if (!info || info.installed) {
     pendingLanguage = null;
-    renderDownload();
+    renderAll();
     updateDirty();
     return;
   }
@@ -470,6 +721,16 @@ async function applyEditorView(view) {
 
   languageOptions = view.languages ?? [];
   recentLanguageCodes = view.recent_languages ?? [];
+  packs = view.packs ?? [];
+  packByLanguage = new Map();
+  for (const pack of packs) {
+    for (const code of pack.languages) packByLanguage.set(code, pack);
+  }
+  for (const pack of packs) {
+    if (pack.downloading && !packDownload(pack)) {
+      downloads.set(pack.languages[0], { phase: "downloading", done: 0, total: 0 });
+    }
+  }
   savedLanguage = view.language;
   const uiSelect = document.getElementById("ui-language");
   const themeSelect = document.getElementById("theme");
@@ -478,7 +739,7 @@ async function applyEditorView(view) {
   fillSelect(themeSelect, THEME_KEYS, c, THEME_LABEL_KEYS);
   uiSelect.value = view.ui_language;
   themeSelect.value = view.theme;
-  renderDownload();
+  renderAll();
   document.getElementById("append-space").checked = view.append_space;
   document.getElementById("sound-feedback").checked = view.sound_feedback;
   document.getElementById("overlay-enabled").checked = view.overlay_enabled;
@@ -532,7 +793,7 @@ document.getElementById("ui-language").addEventListener("change", async (event) 
     fillSelect(themeSelect, THEME_KEYS, c, THEME_LABEL_KEYS);
     document.getElementById("ui-language").value = ui;
     themeSelect.value = theme;
-    renderDownload();
+    renderAll();
     updateCaptureUi();
     setUpdatesUi(updateState, updateStateVersion);
   } catch (err) {
@@ -909,6 +1170,42 @@ document.getElementById("btn-update").addEventListener("click", () => {
 
 document.getElementById("btn-update-manual").addEventListener("click", () => {
   invoke("open_update_download_page").catch(console.error);
+});
+
+listen("language-pack-progress", (event) => {
+  const p = event.payload ?? {};
+  if (!p.language) return;
+  if (p.phase === "done") {
+    downloads.delete(p.language);
+    if (pendingLanguage === p.language) pendingLanguage = null;
+    clearDownloadError();
+    renderAll();
+    updateDirty();
+    refresh().catch(console.error);
+    return;
+  }
+  if (p.phase === "error" || p.phase === "cancelled") {
+    downloads.delete(p.language);
+    if (pendingLanguage === p.language) {
+      pendingLanguage = null;
+      const select = document.getElementById("language");
+      if (select.value === p.language) select.value = savedLanguage;
+    }
+    if (p.phase === "error") {
+      packsError = catalogCache["settings.language.download_failed"] ?? "";
+      showDownloadError(p.language);
+    } else {
+      renderAll();
+    }
+    updateDirty();
+    return;
+  }
+  downloads.set(p.language, {
+    phase: p.phase,
+    done: Number(p.done) || 0,
+    total: Number(p.total) || 0,
+  });
+  renderAll();
 });
 
 listen("update-progress", (event) => {

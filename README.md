@@ -10,9 +10,10 @@ runs on-device after the models are downloaded on first launch.
   start, press again to stop); **Esc** cancels a recording.
 - Recording overlay: a small click-through pill at the bottom of the screen with a state
   dot, FFT spectrum bars, the last partial words, and a language badge.
-- Settings window with tabs: **General** (languages, append space, sounds, overlay,
-  autostart), **Dictation** (microphone with a level meter and a test-dictation button),
-  **Shortcuts**.
+- Settings window with tabs: **General** (interface language, theme, append space, sounds,
+  overlay, autostart), **Languages** (recognition language, language packs with download and
+  delete buttons, progress with cancel), **Dictation** (microphone with a level meter and a
+  test-dictation button), **Shortcuts**.
 - Tray menu: status, settings, recognition-language submenu, toggle, cancel, paste last
   transcript, quit.
 - Clipboard snapshot/restore around paste, sound cues, notifications, autostart, logs,
@@ -82,8 +83,9 @@ macOS, `~/.local/share` on Linux, `%APPDATA%` on Windows). The app downloads and
 these core files there on first launch.
 
 The `en-ru-uk` pack is installed out of the box; the other language packs are downloaded
-lazily when a language is chosen in Settings → General → Recognition language (or from the
-tray's Language menu). Download progress is shown in Settings (and in the status window for
+lazily when a language is chosen in Settings → Languages (or from the tray's Language
+menu). Installed extra packs can be deleted from the same tab (not the core pack and not the
+pack of the current recognition language); deleting a pack drops its cached models right away. Download progress is shown in Settings (and in the status window for
 tray-initiated downloads); the language switches only after the pack is downloaded and
 verified. A pack file counts as installed only when it is complete. Automatic detection uses
 `tinylid.bin` across all catalog languages; if the detected language's pack is not

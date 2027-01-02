@@ -15,7 +15,7 @@ Tray app for local dictation on TinyASR language packs. The `en-ru-uk` pack and 
 ## Windows and tray
 
 - **Status** — phase (model load, recording, transcribing, pasting, error), partial text, notices (Wayland, local Esc, etc.).
-- **Settings** — tabs: General (recognition and interface language, append space, sounds, overlay, autostart, log transcript switch, logs/reset/GitHub buttons, updates with progress bar and manual download fallback), Dictation (microphone with a level meter, test dictation), Shortcuts. On macOS missing microphone/Accessibility permissions are shown in General with buttons to open System Settings; on Linux a missing `xclip`/`xsel` (or `wtype`/`ydotool`) is shown under the microphone selector.
+- **Settings** — tabs: General (interface language, theme, append space, sounds, overlay, autostart, log transcript switch, logs/reset/GitHub buttons, updates with progress bar and manual download fallback), Languages (recognition language, language packs list with download/delete and cancellable progress), Dictation (microphone with a level meter, test dictation), Shortcuts. On macOS missing microphone/Accessibility permissions are shown in General with buttons to open System Settings; on Linux a missing `xclip`/`xsel` (or `wtype`/`ydotool`) is shown under the microphone selector.
 - **Tray** — status, settings, recognition language submenu (Automatic detection, Recent, All languages; uninstalled packs are marked and downloaded on selection), toggle, cancel, paste last transcript, quit.
 
 Tray glyph: teal at rest, amber while recording/transcribing/pasting, red on error.
