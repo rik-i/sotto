@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager, Wry};
 
 use sotto_core::language::{Language, LanguageMode};
@@ -11,7 +11,7 @@ use sotto_core::strings::text;
 use crate::tray_state::LastTranscript;
 use crate::{language_label, show_status, ShellState, StatusState};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct TraySnapshot {
     status: StatusState,
     ui: UiLanguage,
@@ -21,6 +21,8 @@ struct TraySnapshot {
     overlay: bool,
     sound: bool,
     autostart: bool,
+    recent: Vec<String>,
+    installed: Vec<&'static str>,
 }
 
 static LAST_TRAY: Mutex<Option<TraySnapshot>> = Mutex::new(None);
@@ -68,45 +70,9 @@ fn build_menu_for(
         None::<&str>,
     )?;
 
-    let lang_ru = CheckMenuItem::with_id(
-        app,
-        "lang_ru",
-        language_label(ui, LanguageMode::Fixed(Language::Ru)),
-        true,
-        settings.language == LanguageMode::Fixed(Language::Ru),
-        None::<&str>,
-    )?;
-    let lang_en = CheckMenuItem::with_id(
-        app,
-        "lang_en",
-        language_label(ui, LanguageMode::Fixed(Language::En)),
-        true,
-        settings.language == LanguageMode::Fixed(Language::En),
-        None::<&str>,
-    )?;
-    let lang_uk = CheckMenuItem::with_id(
-        app,
-        "lang_uk",
-        language_label(ui, LanguageMode::Fixed(Language::Uk)),
-        true,
-        settings.language == LanguageMode::Fixed(Language::Uk),
-        None::<&str>,
-    )?;
-    let lang_auto = CheckMenuItem::with_id(
-        app,
-        "lang_auto",
-        language_label(ui, LanguageMode::Auto),
-        true,
-        settings.language == LanguageMode::Auto,
-        None::<&str>,
-    )?;
-    let language = Submenu::with_id_and_items(
-        app,
-        "language",
-        text(ui, "tray.language"),
-        true,
-        &[&lang_ru, &lang_en, &lang_uk, &lang_auto],
-    )?;
+    let installed = crate::language_packs::installed_pack_names();
+    let is_installed = |language: Language| installed.contains(&language.pack());
+    let language_menu = build_language_menu(app, &settings, ui, is_installed)?;
 
     let quick_overlay = CheckMenuItem::with_id(
         app,
@@ -212,7 +178,7 @@ fn build_menu_for(
         Menu::with_items(
             app,
             &[
-                &status_line, &sep_a, &toggle, &cancel, &paste_last, &sep_b, &language,
+                &status_line, &sep_a, &toggle, &cancel, &paste_last, &sep_b, &language_menu,
                 &settings_menu, &sep_c, &quit,
             ],
         )
@@ -220,11 +186,106 @@ fn build_menu_for(
         Menu::with_items(
             app,
             &[
-                &status_line, &sep_a, &toggle, &paste_last, &sep_b, &language, &settings_menu,
+                &status_line, &sep_a, &toggle, &paste_last, &sep_b, &language_menu, &settings_menu,
                 &sep_c, &quit,
             ],
         )
     }
+}
+
+/// The `Language` submenu: automatic detection, then the recent languages and every
+/// catalog language (alphabetical by the interface-language name).
+fn build_language_menu(
+    app: &AppHandle,
+    settings: &sotto_core::settings::Settings,
+    ui: UiLanguage,
+    is_installed: impl Fn(Language) -> bool,
+) -> tauri::Result<Submenu<Wry>> {
+    let auto = CheckMenuItem::with_id(
+        app,
+        AUTO_ID,
+        language_label(ui, LanguageMode::Auto),
+        true,
+        settings.language == LanguageMode::Auto,
+        None::<&str>,
+    )?;
+    let sep = PredefinedMenuItem::separator(app)?;
+
+    let recent_languages = settings.recent_language_list();
+    let recent_items: Vec<CheckMenuItem<Wry>> = recent_languages
+        .iter()
+        .map(|language| language_item(app, *language, settings.language, ui, is_installed(*language)))
+        .collect::<tauri::Result<_>>()?;
+    let recent_empty = if recent_items.is_empty() {
+        Some(MenuItem::with_id(
+            app,
+            "lang_recent_empty",
+            text(ui, "language.recent_empty"),
+            false,
+            None::<&str>,
+        )?)
+    } else {
+        None
+    };
+    let mut recent_refs: Vec<&dyn IsMenuItem<Wry>> = Vec::new();
+    match &recent_empty {
+        Some(item) => recent_refs.push(item),
+        None => recent_refs.extend(recent_items.iter().map(|i| i as &dyn IsMenuItem<Wry>)),
+    }
+    let recent_menu = Submenu::with_id_and_items(
+        app,
+        "lang_recent",
+        text(ui, "language.recent"),
+        true,
+        &recent_refs,
+    )?;
+
+    let mut all_languages: Vec<Language> = Language::ALL.to_vec();
+    all_languages.sort_by_key(|language| text(ui, language.label_key()).to_lowercase());
+    let all_items: Vec<CheckMenuItem<Wry>> = all_languages
+        .iter()
+        .map(|language| language_item(app, *language, settings.language, ui, is_installed(*language)))
+        .collect::<tauri::Result<_>>()?;
+    let all_refs: Vec<&dyn IsMenuItem<Wry>> = all_items.iter().map(|i| i as &dyn IsMenuItem<Wry>).collect();
+    let all_menu = Submenu::with_id_and_items(
+        app,
+        "lang_all",
+        text(ui, "language.all"),
+        true,
+        &all_refs,
+    )?;
+    Submenu::with_id_and_items(
+        app,
+        "language",
+        text(ui, "tray.language"),
+        true,
+        &[&auto, &sep, &recent_menu, &all_menu],
+    )
+}
+
+const AUTO_ID: &str = "lang_auto";
+const FIXED_ID_PREFIX: &str = "lang:";
+
+fn language_item(
+    app: &AppHandle,
+    language: Language,
+    current: LanguageMode,
+    ui: UiLanguage,
+    installed: bool,
+) -> tauri::Result<CheckMenuItem<Wry>> {
+    let mut label = text(ui, language.label_key()).to_owned();
+    if !installed {
+        label.push_str(" \u{2014} ");
+        label.push_str(text(ui, "language.download"));
+    }
+    CheckMenuItem::with_id(
+        app,
+        format!("{FIXED_ID_PREFIX}{}", language.code()),
+        label,
+        true,
+        current == LanguageMode::Fixed(language),
+        None::<&str>,
+    )
 }
 
 pub fn sync_tray_from_app(app: &AppHandle) {
@@ -261,6 +322,8 @@ pub fn sync_tray(app: &AppHandle, shell: &ShellState, last: &LastTranscript) -> 
         overlay: settings.overlay_enabled,
         sound: settings.sound_feedback,
         autostart: settings.autostart,
+        recent: settings.recent_languages.clone(),
+        installed: crate::language_packs::installed_pack_names(),
     };
     let menu_changed = {
         let mut last_snap = LAST_TRAY.lock().expect("tray snap");
@@ -310,8 +373,18 @@ pub fn handle_tray_event(app: &AppHandle, id: &str) {
                 log::debug!("paste last: {err}");
             }
         }
-        "lang_ru" | "lang_en" | "lang_uk" | "lang_auto" => {
-            if let Err(err) = set_language_from_tray(app, id) {
+        AUTO_ID => {
+            if let Err(err) = crate::language_packs::apply_language(app, LanguageMode::Auto) {
+                log::warn!("tray language: {err}");
+            }
+        }
+        _ if id.starts_with(FIXED_ID_PREFIX) => {
+            let code = &id[FIXED_ID_PREFIX.len()..];
+            let Some(language) = Language::from_code(code) else {
+                log::warn!("tray language: unknown language {code}");
+                return;
+            };
+            if let Err(err) = crate::language_packs::request_language(app, language) {
                 log::warn!("tray language: {err}");
             }
         }
@@ -399,29 +472,6 @@ fn set_ui_language_from_tray(app: &AppHandle, id: &str) -> Result<(), String> {
         shell.lock().expect("shell").ui_language = ui;
     }
     crate::apply_window_titles(app, ui);
-    sync_tray_from_app(app);
-    crate::refresh_all_windows(app);
-    Ok(())
-}
-
-fn set_language_from_tray(app: &AppHandle, id: &str) -> Result<(), String> {
-    let mode = match id {
-        "lang_ru" => LanguageMode::Fixed(Language::Ru),
-        "lang_en" => LanguageMode::Fixed(Language::En),
-        "lang_uk" => LanguageMode::Fixed(Language::Uk),
-        "lang_auto" => LanguageMode::Auto,
-        _ => return Ok(()),
-    };
-    let mut settings = SettingsStore::for_app()
-        .map(|s| s.load())
-        .unwrap_or_default();
-    settings.language = mode;
-    let store = SettingsStore::for_app().ok_or_else(|| "no settings path".to_owned())?;
-    store.save(&settings).map_err(|e| e.to_string())?;
-    {
-        let shell = app.state::<std::sync::Mutex<ShellState>>();
-        shell.lock().expect("shell").recognition_language = mode;
-    }
     sync_tray_from_app(app);
     crate::refresh_all_windows(app);
     Ok(())

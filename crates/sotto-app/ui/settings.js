@@ -1,14 +1,7 @@
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
-const LANG_KEYS = ["ru", "en", "uk", "auto"];
 const UI_KEYS = ["en", "ru"];
-const LANG_LABEL_KEYS = {
-  ru: "language.ru",
-  en: "language.en",
-  uk: "language.uk",
-  auto: "language.auto",
-};
 const UI_LABEL_KEYS = {
   en: "ui_language.en",
   ru: "ui_language.ru",
@@ -35,6 +28,10 @@ function applyCatalogLabels(c) {
   document.getElementById("label-sound-feedback").textContent = c["settings.sound_feedback"];
   document.getElementById("label-overlay-enabled").textContent = c["settings.overlay_enabled"];
   document.getElementById("label-autostart").textContent = c["settings.autostart"];
+  document.getElementById("label-log-transcript").textContent = c["settings.log_transcript"];
+  document.getElementById("log-transcript-hint").textContent = c["settings.log_transcript.hint"];
+  document.getElementById("btn-update-manual").textContent = c["settings.updates.manual"];
+  applyPermissionRows(c);
   const refreshBtn = document.getElementById("btn-refresh-devices");
   refreshBtn.title = c["settings.input_device.refresh"];
   refreshBtn.setAttribute("aria-label", c["settings.input_device.refresh"]);
@@ -64,6 +61,35 @@ function applyCatalogLabels(c) {
   }
 }
 
+let permAccessibilityMissing = false;
+let permMicrophoneMissing = false;
+
+function applyPermissionRows(c) {
+  const setRow = (rowId, labelId, btnId, missing, labelKey, btnKey) => {
+    const row = document.getElementById(rowId);
+    row.hidden = !missing;
+    if (!missing) return;
+    document.getElementById(labelId).textContent = c[labelKey] ?? "";
+    document.getElementById(btnId).textContent = c[btnKey] ?? "";
+  };
+  setRow(
+    "perm-accessibility-row",
+    "perm-accessibility-label",
+    "btn-perm-accessibility",
+    permAccessibilityMissing,
+    "status.accessibility.denied",
+    "status.open_accessibility_settings",
+  );
+  setRow(
+    "perm-microphone-row",
+    "perm-microphone-label",
+    "btn-perm-microphone",
+    permMicrophoneMissing,
+    "status.microphone.denied",
+    "status.open_microphone_settings",
+  );
+}
+
 let capturing = null;
 let activeTab = "general";
 let catalogCache = {};
@@ -72,6 +98,158 @@ let testDictationError = "";
 let testDictationPartial = "";
 const IS_MAC =
   typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+
+// Recognition languages offered by the backend: [{ code, installed }] and the recent codes.
+let languageOptions = [];
+let recentLanguageCodes = [];
+let savedLanguage = "ru";
+// A language whose pack is downloading: the select shows it, the switch happens on success.
+let pendingLanguage = null;
+let activeDownload = null;
+let downloadErrorLanguage = null;
+let downloadErrorTimer = null;
+
+function languageLabel(c, code) {
+  return c[`language.${code}`] ?? code;
+}
+
+function fillLanguageSelect(c, selected) {
+  const select = document.getElementById("language");
+  select.replaceChildren();
+  const auto = document.createElement("option");
+  auto.value = "auto";
+  auto.textContent = c["language.auto"];
+  select.appendChild(auto);
+
+  const installedByCode = new Map(languageOptions.map((l) => [l.code, l.installed]));
+  const optionFor = (code) => {
+    const opt = document.createElement("option");
+    opt.value = code;
+    let label = languageLabel(c, code);
+    if (installedByCode.get(code) === false) {
+      label += ` \u2014 ${c["language.download"]}`;
+    }
+    opt.textContent = label;
+    return opt;
+  };
+  const group = (title, codes) => {
+    if (!codes.length) return;
+    const g = document.createElement("optgroup");
+    g.label = title;
+    for (const code of codes) g.appendChild(optionFor(code));
+    select.appendChild(g);
+  };
+  const recent = recentLanguageCodes.filter((code) => installedByCode.has(code));
+  group(c["language.recent"], recent);
+  const collator = new Intl.Collator(document.documentElement.lang || "en", { sensitivity: "base" });
+  const all = languageOptions
+    .map((l) => l.code)
+    .sort((a, b) => collator.compare(languageLabel(c, a), languageLabel(c, b)));
+  group(c["language.all"], all);
+  select.value = selected;
+  if (select.value !== selected) select.value = "auto";
+}
+
+function renderDownload() {
+  const box = document.getElementById("language-download");
+  if (!box) return;
+  const c = catalogCache;
+  const title = document.getElementById("language-download-title");
+  const percent = document.getElementById("language-download-percent");
+  const bar = document.getElementById("language-download-bar");
+  const size = document.getElementById("language-download-size");
+  const hint = document.getElementById("language-download-hint");
+  if (activeDownload) {
+    const code = activeDownload.language;
+    const total = activeDownload.total || 0;
+    const done = activeDownload.done || 0;
+    const fraction = total > 0 ? Math.max(0, Math.min(1, done / total)) : 0;
+    box.hidden = false;
+    box.classList.remove("error");
+    title.textContent = `${languageLabel(c, code)} \u2014 ${c["settings.language.downloading"] ?? ""}`;
+    percent.textContent = total > 0 ? `${Math.round(fraction * 100)}%` : "";
+    bar.style.transform = `scaleX(${total > 0 ? fraction : 0.02})`;
+    if (total > 0) {
+      const fmt = (n) =>
+        (n / 1e6).toLocaleString(document.documentElement.lang || "en", {
+          minimumFractionDigits: 1,
+          maximumFractionDigits: 1,
+        });
+      size.textContent = (c["settings.language.download_size"] ?? "{done} / {total} MB")
+        .replace("{done}", fmt(done))
+        .replace("{total}", fmt(total));
+    } else {
+      size.textContent = "";
+    }
+    hint.textContent = c["settings.language.download_hint"] ?? "";
+    return;
+  }
+  if (downloadErrorLanguage) {
+    box.hidden = false;
+    box.classList.add("error");
+    title.textContent = `${languageLabel(c, downloadErrorLanguage)} \u2014 ${c["settings.language.download_failed"] ?? ""}`;
+    percent.textContent = "";
+    bar.style.transform = "scaleX(0)";
+    size.textContent = "";
+    hint.textContent = "";
+    return;
+  }
+  box.hidden = true;
+}
+
+function clearDownloadError() {
+  if (downloadErrorTimer) {
+    clearTimeout(downloadErrorTimer);
+    downloadErrorTimer = null;
+  }
+  downloadErrorLanguage = null;
+}
+
+function showDownloadError(code) {
+  downloadErrorLanguage = code;
+  if (downloadErrorTimer) clearTimeout(downloadErrorTimer);
+  downloadErrorTimer = setTimeout(() => {
+    downloadErrorTimer = null;
+    downloadErrorLanguage = null;
+    renderDownload();
+  }, 8000);
+  renderDownload();
+}
+
+function startLanguageDownload(code) {
+  pendingLanguage = code;
+  activeDownload = { language: code, phase: "downloading", done: 0, total: 0 };
+  renderDownload();
+  updateDirty();
+  invoke("download_language_pack", { language: code }).catch((err) => {
+    console.error(err);
+    if (pendingLanguage === code) pendingLanguage = null;
+    if (activeDownload && activeDownload.language === code) activeDownload = null;
+    const select = document.getElementById("language");
+    if (select.value === code) select.value = savedLanguage;
+    showDownloadError(code);
+    updateDirty();
+  });
+}
+
+document.getElementById("language").addEventListener("change", (event) => {
+  const value = event.target.value;
+  clearDownloadError();
+  if (value === "auto") {
+    pendingLanguage = null;
+    renderDownload();
+    updateDirty();
+    return;
+  }
+  const info = languageOptions.find((l) => l.code === value);
+  if (!info || info.installed) {
+    pendingLanguage = null;
+    renderDownload();
+    updateDirty();
+    return;
+  }
+  startLanguageDownload(value);
+});
 
 function modifierTokens(event) {
   const mods = [];
@@ -197,13 +375,14 @@ let savedSnapshot = "";
 
 function formState() {
   return JSON.stringify({
-    language: document.getElementById("language").value,
+    language: pendingLanguage ? savedLanguage : document.getElementById("language").value,
     ui_language: document.getElementById("ui-language").value,
     theme: document.getElementById("theme").value,
     append_space: document.getElementById("append-space").checked,
     sound_feedback: document.getElementById("sound-feedback").checked,
     overlay_enabled: document.getElementById("overlay-enabled").checked,
     autostart: document.getElementById("autostart").checked,
+    log_transcript: document.getElementById("log-transcript").checked,
     input_device: document.getElementById("input-device").value || "",
   });
 }
@@ -272,19 +451,34 @@ async function applyEditorView(view) {
     view.toggle_shortcut,
   );
 
-  const langSelect = document.getElementById("language");
+  languageOptions = view.languages ?? [];
+  recentLanguageCodes = view.recent_languages ?? [];
+  savedLanguage = view.language;
   const uiSelect = document.getElementById("ui-language");
   const themeSelect = document.getElementById("theme");
-  fillSelect(langSelect, LANG_KEYS, c, LANG_LABEL_KEYS);
+  fillLanguageSelect(c, pendingLanguage ?? view.language);
   fillSelect(uiSelect, UI_KEYS, c, UI_LABEL_KEYS);
   fillSelect(themeSelect, THEME_KEYS, c, THEME_LABEL_KEYS);
-  langSelect.value = view.language;
   uiSelect.value = view.ui_language;
   themeSelect.value = view.theme;
+  renderDownload();
   document.getElementById("append-space").checked = view.append_space;
   document.getElementById("sound-feedback").checked = view.sound_feedback;
   document.getElementById("overlay-enabled").checked = view.overlay_enabled;
   document.getElementById("autostart").checked = view.autostart;
+  document.getElementById("log-transcript").checked = view.log_transcript !== false;
+
+  permAccessibilityMissing = view.accessibility_granted === false;
+  permMicrophoneMissing = view.microphone_granted === false;
+  applyPermissionRows(c);
+  const pasteNote = document.getElementById("paste-tools-note");
+  if (view.paste_tools_note) {
+    pasteNote.hidden = false;
+    pasteNote.textContent = view.paste_tools_note;
+  } else {
+    pasteNote.hidden = true;
+    pasteNote.textContent = "";
+  }
 
   const saved = document.getElementById("saved-message");
   if (view.message) {
@@ -314,14 +508,14 @@ document.getElementById("ui-language").addEventListener("change", async (event) 
     applyCatalogLabels(c);
     const langSelect = document.getElementById("language");
     const themeSelect = document.getElementById("theme");
-    const language = langSelect.value;
+    const language = pendingLanguage ?? langSelect.value;
     const theme = themeSelect.value;
-    fillSelect(langSelect, LANG_KEYS, c, LANG_LABEL_KEYS);
+    fillLanguageSelect(c, language);
     fillSelect(document.getElementById("ui-language"), UI_KEYS, c, UI_LABEL_KEYS);
     fillSelect(themeSelect, THEME_KEYS, c, THEME_LABEL_KEYS);
-    langSelect.value = language;
     document.getElementById("ui-language").value = ui;
     themeSelect.value = theme;
+    renderDownload();
     updateCaptureUi();
     setUpdatesUi(updateState, updateStateVersion);
   } catch (err) {
@@ -336,6 +530,14 @@ document.getElementById("btn-open-logs").addEventListener("click", () => {
 
 document.getElementById("btn-github").addEventListener("click", () => {
   invoke("open_project_page").catch(console.error);
+});
+
+document.getElementById("btn-perm-accessibility").addEventListener("click", () => {
+  invoke("open_accessibility_settings").catch(console.error);
+});
+
+document.getElementById("btn-perm-microphone").addEventListener("click", () => {
+  invoke("open_microphone_settings").catch(console.error);
 });
 
 document.getElementById("theme").addEventListener("change", (event) => {
@@ -362,7 +564,9 @@ document.getElementById("btn-test-dictation").addEventListener("click", async ()
         out.selectionStart = out.selectionEnd = out.value.length;
       }
     } else {
-      const language = document.getElementById("language").value;
+      const language = pendingLanguage
+        ? savedLanguage
+        : document.getElementById("language").value;
       await invoke("begin_settings_dictation_test", { language });
     }
     testDictationPartial = "";
@@ -395,13 +599,14 @@ document.getElementById("btn-capture-toggle").addEventListener("click", async ()
 document.getElementById("btn-save").addEventListener("click", async () => {
   const view = await invoke("save_settings", {
     patch: {
-      language: document.getElementById("language").value,
+      language: pendingLanguage ? savedLanguage : document.getElementById("language").value,
       ui_language: document.getElementById("ui-language").value,
       theme: document.getElementById("theme").value,
       append_space: document.getElementById("append-space").checked,
       sound_feedback: document.getElementById("sound-feedback").checked,
       overlay_enabled: document.getElementById("overlay-enabled").checked,
       autostart: document.getElementById("autostart").checked,
+      log_transcript: document.getElementById("log-transcript").checked,
       input_device: document.getElementById("input-device").value || null,
     },
   });
@@ -546,6 +751,20 @@ let updateAvailable = null;
 let updateBusy = false;
 let updateState = "idle";
 let updateStateVersion = "";
+let updatePercent = null;
+let updateErrorKind = "";
+let updateErrorMessage = "";
+
+function updateErrorText(c, kind, message) {
+  const key = `settings.updates.error.${kind || "other"}`;
+  return (
+    c[key] ??
+    c["settings.updates.error.other"] ??
+    c["settings.updates.failed"] ??
+    message ??
+    ""
+  );
+}
 
 function setUpdatesUi(state, version = "") {
   updateState = state;
@@ -553,8 +772,20 @@ function setUpdatesUi(state, version = "") {
   const c = catalogCache;
   const status = document.getElementById("update-status");
   const btn = document.getElementById("btn-update");
+  const manual = document.getElementById("btn-update-manual");
+  const progress = document.getElementById("update-progress");
+  const bar = document.getElementById("update-progress-bar");
   status.classList.remove("update-error");
   btn.disabled = updateBusy;
+  const downloading = state === "downloading";
+  progress.hidden = !downloading;
+  if (downloading) {
+    const pct = updatePercent == null ? null : Math.round(updatePercent);
+    bar.style.width = `${pct ?? 0}%`;
+    if (pct == null) progress.removeAttribute("aria-valuenow");
+    else progress.setAttribute("aria-valuenow", String(pct));
+  }
+  manual.hidden = state !== "error";
   if (state === "checking") {
     status.textContent = c["settings.updates.checking"] ?? "";
     btn.textContent = c["settings.updates.check"] ?? "";
@@ -565,7 +796,14 @@ function setUpdatesUi(state, version = "") {
     status.textContent = `${c["settings.updates.available"] ?? ""} ${version}`.trim();
     btn.textContent = c["settings.updates.install"] ?? "";
   } else if (state === "downloading") {
-    status.textContent = c["settings.updates.downloading"] ?? "";
+    const pct = updatePercent == null ? null : Math.round(updatePercent);
+    status.textContent =
+      pct == null
+        ? c["settings.updates.downloading"] ?? ""
+        : (c["settings.updates.downloading_percent"] ?? "{percent}%").replace(
+            "{percent}",
+            String(pct),
+          );
     btn.textContent = c["settings.updates.install"] ?? "";
   } else if (state === "installing") {
     status.textContent = c["settings.updates.installing"] ?? "";
@@ -575,7 +813,7 @@ function setUpdatesUi(state, version = "") {
     btn.textContent = c["settings.updates.restart"] ?? "";
   } else if (state === "error") {
     status.classList.add("update-error");
-    status.textContent = version || c["settings.updates.failed"] || "";
+    status.textContent = updateErrorText(c, updateErrorKind, updateErrorMessage);
     btn.textContent = updateAvailable
       ? c["settings.updates.install"] ?? ""
       : c["settings.updates.check"] ?? "";
@@ -585,11 +823,23 @@ function setUpdatesUi(state, version = "") {
   }
 }
 
+function updateErrorDetails(err) {
+  if (err && typeof err === "object") {
+    return {
+      kind: typeof err.kind === "string" ? err.kind : "",
+      message: typeof err.message === "string" ? err.message : "",
+    };
+  }
+  return { kind: "", message: err == null ? "" : String(err) };
+}
+
 async function checkUpdates() {
   if (updateBusy) return;
-  const c = catalogCache;
   updateBusy = true;
   updateAvailable = null;
+  updatePercent = null;
+  updateErrorKind = "";
+  updateErrorMessage = "";
   setUpdatesUi("checking");
   try {
     const info = await invoke("check_update");
@@ -603,7 +853,10 @@ async function checkUpdates() {
   } catch (err) {
     console.error(err);
     updateBusy = false;
-    setUpdatesUi("error", c["settings.updates.check_failed"] ?? "");
+    const details = updateErrorDetails(err);
+    updateErrorKind = details.kind || "network";
+    updateErrorMessage = details.message;
+    setUpdatesUi("error");
   }
 }
 
@@ -613,9 +866,11 @@ async function installUpdate() {
     await checkUpdates();
     return;
   }
-  const c = catalogCache;
   updateBusy = true;
-  setUpdatesUi("downloading");
+  updatePercent = 0;
+  updateErrorKind = "";
+  updateErrorMessage = "";
+  setUpdatesUi("downloading", updateAvailable.version);
   try {
     await invoke("install_update");
     // On success the app restarts (or, on Windows, the installer closes it).
@@ -623,7 +878,10 @@ async function installUpdate() {
   } catch (err) {
     console.error(err);
     updateBusy = false;
-    setUpdatesUi("error", c["settings.updates.failed"] ?? "");
+    const details = updateErrorDetails(err);
+    updateErrorKind = details.kind || "other";
+    updateErrorMessage = details.message;
+    setUpdatesUi("error");
   }
 }
 
@@ -632,8 +890,15 @@ document.getElementById("btn-update").addEventListener("click", () => {
   else checkUpdates();
 });
 
-listen("update-progress", () => {
-  if (updateBusy) setUpdatesUi("downloading");
+document.getElementById("btn-update-manual").addEventListener("click", () => {
+  invoke("open_update_download_page").catch(console.error);
+});
+
+listen("update-progress", (event) => {
+  if (!updateBusy) return;
+  const percent = event?.payload?.percent;
+  if (typeof percent === "number") updatePercent = percent;
+  setUpdatesUi("downloading", updateAvailable?.version ?? "");
 });
 
 showTab(activeTab);
