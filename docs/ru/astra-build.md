@@ -30,6 +30,8 @@ pkg-config --modversion glib-2.0 gtk+-3.0 icu-uc
 gcc --version                                   # WebKit 2.44 хочет gcc >= 10 или clang >= 12
 ```
 
+Фактические версии на Astra 1.7.6.15: GLib **2.58.3**, ICU **63.1**, `libgtk-3-dev` 3.24.30 доступен в репозитории. `libwebkit2gtk-4.0-dev` (2.50.4) в репозитории есть, но это ветка 4.0 на libsoup2 — для Tauri 2 не подходит. Так как libsoup3 и WebKit 2.44 требуют GLib ≥ 2.70, сначала собирается новый GLib в `/opt/sotto-webkit`.
+
 Если `gcc` старее 10, поставьте более новый компилятор из репозиториев Astra (например, `gcc-10 g++-10`), либо соберите более старую ветку WebKitGTK (2.40/2.42) — но не ниже 2.40.
 
 ## 2. Пакеты для сборки
@@ -41,7 +43,8 @@ sudo apt install -y build-essential cmake ninja-build gperf ruby python3 python3
   libglib2.0-dev libgtk-3-dev libicu-dev libxml2-dev libxslt1-dev libsqlite3-dev \
   libpsl-dev libnghttp2-dev libbrotli-dev libidn2-dev libgnutls28-dev libgcrypt20-dev \
   libsecret-1-dev libhyphen-dev libwebp-dev libjpeg-dev libpng-dev libgif-dev \
-  libx11-dev libxt-dev libwayland-dev libgbm-dev
+  libx11-dev libxt-dev libwayland-dev libgbm-dev \
+  libffi-dev libpcre2-dev libmount-dev libselinux1-dev zlib1g-dev
 ```
 
 Для сборки libsoup3 нужен свежий meson (в buster он старый):
@@ -52,7 +55,29 @@ export PATH="$HOME/.local/bin:$PATH"
 meson --version    # нужен >= 0.56 (лучше свежий)
 ```
 
-## 3. libsoup3
+## 3. GLib 2.76
+
+Системная GLib 2.58 слишком стара для libsoup3 (нужно ≥ 2.70), поэтому собираем её в тот же префикс. ABI GLib совместим вперёд: системные GTK и приложения продолжают работать с новой GLib из `/opt/sotto-webkit`.
+
+```bash
+cd ~/sotto-webkit-src
+wget https://download.gnome.org/sources/glib/2.76/glib-2.76.6.tar.xz
+tar xf glib-2.76.6.tar.xz
+cd glib-2.76.6
+
+meson setup build --prefix=/opt/sotto-webkit --libdir=lib --buildtype=release \
+  -Dintrospection=disabled -Dtests=false -Dman-pages=disabled -Dnls=disabled
+ninja -C build
+sudo ninja -C build install
+```
+
+Проверка (важно, чтобы `pkg-config` видел именно нашу версию):
+
+```bash
+PKG_CONFIG_PATH=/opt/sotto-webkit/lib/pkgconfig pkg-config --modversion glib-2.0   # 2.76.x
+```
+
+## 4. libsoup3
 
 ```bash
 mkdir -p ~/sotto-webkit-src && cd ~/sotto-webkit-src
@@ -66,7 +91,7 @@ ninja -C build
 sudo ninja -C build install
 ```
 
-Если `meson setup` скажет, что не хватает версии GLib, возьмите более старую ветку libsoup (например `3.0.x` или `3.2.x` с https://download.gnome.org/sources/libsoup/) — путать с системным `libsoup2.4` она не будет.
+Если `meson setup` жалуется на GLib, проверьте, что в `PKG_CONFIG_PATH` первой идёт `/opt/sotto-webkit/lib/pkgconfig` (там GLib 2.76). Системный `libsoup2.4` этой ветке не мешает.
 
 Проверка:
 
@@ -74,7 +99,7 @@ sudo ninja -C build install
 PKG_CONFIG_PATH=/opt/sotto-webkit/lib/pkgconfig pkg-config --modversion libsoup-3.0
 ```
 
-## 4. WebKitGTK 4.1
+## 5. WebKitGTK 4.1
 
 ```bash
 cd ~/sotto-webkit-src
@@ -84,6 +109,8 @@ cd webkitgtk-2.44.4
 
 export PKG_CONFIG_PATH=/opt/sotto-webkit/lib/pkgconfig
 export LD_LIBRARY_PATH=/opt/sotto-webkit/lib
+# cmake должен увидеть нашу GLib 2.76 и libsoup3:
+pkg-config --modversion glib-2.0 libsoup-3.0
 
 cmake -S . -B build -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
@@ -110,7 +137,7 @@ PKG_CONFIG_PATH=/opt/sotto-webkit/lib/pkgconfig pkg-config --modversion webkit2g
 ldd /opt/sotto-webkit/lib/libwebkit2gtk-4.1.so.0 | grep -E "soup|glib|gtk"
 ```
 
-## 5. Rust и Tauri CLI
+## 6. Rust и Tauri CLI
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
@@ -118,7 +145,7 @@ source "$HOME/.cargo/env"
 cargo install tauri-cli --version "^2" --locked
 ```
 
-## 6. Сборка Sotto
+## 7. Сборка Sotto
 
 ```bash
 cd ~/src/sotto/crates/sotto-app/src-tauri      # путь к своему checkout
@@ -134,7 +161,7 @@ cargo tauri build --bundles deb
 
 Пакет: `target/release/bundle/deb/Sotto_<версия>_amd64.deb`.
 
-## 7. Зависимости и установка на целевую машину
+## 8. Зависимости и установка на целевую машину
 
 Tauri пишет в `Depends` пакета имена `libwebkit2gtk-4.1-0` и `libsoup-3.0-0`, которых в Astra 1.7 нет — `dpkg -i` откажется ставить пакет, пока зависимости не разрешены. Нужно поставить на машины наш runtime из `/opt/sotto-webkit`.
 
@@ -157,7 +184,7 @@ dpkg-deb -I target/release/bundle/deb/Sotto_*_amd64.deb
 
 Вариант «всё в одном пакете»: положить `/opt/sotto-webkit` внутрь `.deb` Sotto и убрать из `Depends` несуществующие имена; при этом всё равно нужен `ldconfig`/`LD_LIBRARY_PATH`, чтобы загрузчик нашёл библиотеки.
 
-## 8. Проверка на чистой Astra
+## 9. Проверка на чистой Astra
 
 ```bash
 sudo dpkg -i sotto-webkit-runtime.deb Sotto_*_amd64.deb
@@ -169,7 +196,7 @@ ldd /usr/bin/sotto | grep "not found"   # должно быть пусто
 
 ## Заметки
 
-- Всё собранное лежит в `/opt/sotto-webkit`; чтобы пересобрать приложение после обновления кода, достаточно повторить шаг 6 — WebKit пересобирать не нужно.
+- Всё собранное лежит в `/opt/sotto-webkit`; чтобы пересобрать приложение после обновления кода, достаточно повторить шаг 7 — WebKit пересобирать не нужно.
 - Для GitHub CI: WebKit один раз собирается здесь, а в CI можно передать `/opt/sotto-webkit` архивом и собирать только Rust в контейнере на базе Astra 1.7 (у GitHub-раннеров лимит job 6 часов, сборка WebKit туда не влезает).
 - В защищённом режиме Astra установка пакетов не из репозитория дистрибутива может требовать разрешения администратора — уточните заранее.
 - Если в репозиториях Astra когда-нибудь появится `libwebkit2gtk-4.1-0`, этот обход не нужен: достаточно обычной сборки `cargo tauri build --bundles deb` в окружении Astra 1.7 (см. [platform-build.md](platform-build.md)).
